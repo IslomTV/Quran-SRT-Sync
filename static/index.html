@@ -96,7 +96,7 @@
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
     <nav class="rounded-2xl border border-slate-800 bg-slate-900 p-1.5 shadow-lg" aria-label="Main sections">
-      <div class="grid grid-cols-3 gap-1" role="tablist" aria-label="Synchronization tools">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1" role="tablist" aria-label="Quran tools">
         <button id="bulkTab" type="button" role="tab" aria-controls="bulkSection" aria-selected="true" tabindex="0" class="flex items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wide text-white shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
           <span class="h-2 w-2 rounded-full bg-brand-500"></span>
           Bulk Synchronization
@@ -108,6 +108,10 @@
         <button id="generatorTab" type="button" role="tab" aria-controls="generatorSection" aria-selected="false" tabindex="-1" class="flex items-center justify-center gap-2 rounded-xl px-2 sm:px-4 py-3 text-[10px] sm:text-sm font-semibold uppercase tracking-wide text-slate-400 transition hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
           <span class="h-2 w-2 shrink-0 rounded-full bg-sky-400"></span>
           <span>Generate SRTs</span>
+        </button>
+        <button id="downloaderTab" type="button" role="tab" aria-controls="downloaderSection" aria-selected="false" tabindex="-1" class="flex items-center justify-center gap-2 rounded-xl px-2 sm:px-4 py-3 text-[10px] sm:text-sm font-semibold uppercase tracking-wide text-slate-400 transition hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">
+          <span class="h-2 w-2 shrink-0 rounded-full bg-violet-400"></span>
+          <span>Download Quran</span>
         </button>
       </div>
     </nav>
@@ -294,6 +298,85 @@
             <div id="generatorProgressBar" class="bg-gradient-to-r from-sky-600 to-cyan-400 h-2 transition-all duration-300" style="width: 0%"></div>
           </div>
           <pre id="generatorLog" class="custom-scrollbar max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/30 p-3 text-[11px] leading-relaxed text-slate-300"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="downloaderSection" role="tabpanel" aria-labelledby="downloaderTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+      <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Quran Audio Downloader</h2>
+      <div class="mt-4 space-y-4">
+        <p class="text-xs text-slate-400">
+          Download all 114 surahs from QuranicAudio or update tags and cover art for an existing Quran MP3 folder.
+          Downloads are saved in a new reciter-named folder inside the selected save directory.
+        </p>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="btnLoadDownloaderOptions" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs border border-slate-700 transition">
+            Load Reciters
+          </button>
+          <span id="downloaderOptionsStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
+            Load reciters from QuranicAudio before downloading.
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label class="space-y-1.5">
+            <span class="text-xs font-medium text-slate-300">Action</span>
+            <select id="downloaderAction" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-violet-500">
+              <option value="download">Download all 114 surahs</option>
+              <option value="metadata">Update metadata for an existing folder</option>
+            </select>
+          </label>
+          <label id="downloaderReciterField" class="space-y-1.5">
+            <span class="text-xs font-medium text-slate-300">Reciter</span>
+            <select id="downloaderReciter" disabled class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-violet-500 disabled:opacity-50">
+              <option value="">Load reciter choices first</option>
+            </select>
+          </label>
+          <label id="downloaderOutputRootField" class="space-y-1.5 md:col-span-2">
+            <span class="text-xs font-medium text-slate-300">Save downloads in</span>
+            <input id="downloaderOutputRoot" type="text" autocomplete="off" value="C:\QuroniKarim" placeholder="C:\QuroniKarim" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-violet-500">
+            <span class="block text-[11px] text-slate-500">A new folder named after the reciter will be created here for the MP3 files.</span>
+          </label>
+          <label id="downloaderFolderField" class="hidden space-y-1.5 md:col-span-2">
+            <span class="text-xs font-medium text-slate-300">Existing Quran MP3 folder</span>
+            <input id="downloaderFolder" type="text" autocomplete="off" placeholder="C:\Quran\Reciter" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-violet-500">
+          </label>
+        </div>
+
+        <div class="flex flex-wrap gap-x-6 gap-y-3">
+          <label class="flex items-center gap-2 text-xs text-slate-300">
+            <input id="downloaderAutoMetadata" type="checkbox" checked class="accent-violet-500">
+            Update metadata after download
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-300">
+            <input id="downloaderRemoveComments" type="checkbox" checked class="accent-violet-500">
+            Remove comment tags
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-300">
+            <input id="downloaderRemovePersonalTags" type="checkbox" checked class="accent-violet-500">
+            Remove personal tags
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="btnStartDownloader" type="button" disabled class="px-4 py-2 rounded-xl bg-slate-800 text-slate-500 font-medium text-xs cursor-not-allowed transition">
+            Start Download
+          </button>
+          <span id="downloaderStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
+            Choose an action and load reciters to begin.
+          </span>
+        </div>
+
+        <div id="downloaderProgressPanel" class="hidden space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3" aria-live="polite">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <span id="downloaderProgressText">Waiting for downloader...</span>
+            <span id="downloaderProgressCount" class="font-mono">0 / 0</span>
+          </div>
+          <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+            <div id="downloaderProgressBar" class="bg-gradient-to-r from-violet-600 to-fuchsia-400 h-2 transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <pre id="downloaderLog" class="custom-scrollbar max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/30 p-3 text-[11px] leading-relaxed text-slate-300"></pre>
         </div>
       </div>
     </section>
@@ -560,6 +643,6 @@
     <p>Quran SRT Sync &bull; Built with PyTorch, Whisper, SoundFile & FastAPI &bull; Formatted for video production</p>
   </footer>
 
-  <script src="/static/app.js?v=default-translation-20261031"></script>
+  <script src="/static/app.js?v=quran-save-root-20261102"></script>
 </body>
 </html>

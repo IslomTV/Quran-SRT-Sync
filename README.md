@@ -94,7 +94,7 @@ If identical CapCut groups make a text match ambiguous, the preview lists the ca
 Choose the intended group and confirm the choice to update the read-only preview; unmatched
 duplicate clips remain unchanged. The project still requires a separate Apply confirmation.
 Use the top navigation tabs to switch between Bulk Synchronization, CapCut Timing Updater,
-and Quran SRT Generator; Bulk Synchronization is selected by default, and the single-audio
+Quran SRT Generator, and Quran Audio Downloader; Bulk Synchronization is selected by default, and the single-audio
 upload and synchronization workflow is shown only in that tab. The generator UI loads
 reciters and translations from Quran.com, selects the generator's configured default translation
 whenever choices load, then runs the existing
@@ -105,6 +105,16 @@ distinct. Generated CSV/SRT files use the generator script's configured
 output root. Existing same-named CSV/SRT files are overwritten without backups; existing
 audio files are skipped. The script repository and its Python dependencies must be available
 on the machine running the web app.
+
+The **Quran Audio Downloader** tab uses the QuranicAudio reciter list to download all
+114 surahs through `Telegram\quran_downloader.py`, saving each reciter into its own folder
+under the selected download directory (default: `C:\QuroniKarim`). The download directory
+can be changed in the UI. It can also run the script's metadata update on an existing MP3 folder, with
+options to remove comment and personal-information tags. The downloader path defaults to
+`C:\GitHub\quran-subtitle-generator\Telegram\quran_downloader.py`; set the
+`QURAN_DOWNLOADER_SCRIPT` environment variable to use a different path. The downloader
+requires the script's `requests`, `tqdm`, and `mutagen` dependencies and its `quran.png`
+cover image in the Telegram folder.
 
 For bulk synchronization in the web interface, enter the local MP3 folder and the local
 Arabic SRT folder (pre-filled with `<application-folder>\data\arabic_srt`), then select

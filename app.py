@@ -34,6 +34,7 @@ from core.capcut_timing import (
     resolve_ambiguous_matches,
 )
 from core.quran_generator import QuranGenerator
+from core.quran_downloader import QuranDownloader
 
 app = FastAPI(
     title="Quran SRT Sync",
@@ -56,6 +57,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 SESSIONS = {}
 CAPCUT_PREVIEWS: OrderedDict[str, Preview] = OrderedDict()
 QURAN_GENERATOR = QuranGenerator()
+QURAN_DOWNLOADER = QuranDownloader()
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -302,6 +304,16 @@ class QuranGeneratorRequest(BaseModel):
     add_numbers: bool = True
 
 
+class QuranDownloaderRequest(BaseModel):
+    action: str = "download"
+    reciter_name: str | None = None
+    folder: str | None = None
+    output_root: str = r"C:\QuroniKarim"
+    auto_update_metadata: bool = True
+    remove_comments: bool = True
+    remove_personal_tags: bool = True
+
+
 @app.post("/api/capcut/preview")
 def preview_capcut_timing(req: CapCutPreviewRequest):
     """Checks numbered SRT/project pairs and returns a non-destructive timing preview."""
@@ -381,6 +393,52 @@ def start_quran_generation(req: QuranGeneratorRequest):
 def quran_generation_status(job_id: str):
     try:
         return QURAN_GENERATOR.status(job_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.get("/api/quran-downloader/options")
+def quran_downloader_options(refresh: bool = False):
+    try:
+        return QURAN_DOWNLOADER.options(force_refresh=refresh)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except (requests.RequestException, RuntimeError) as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not load QuranicAudio reciters: {error}",
+        ) from error
+
+
+@app.post("/api/quran-downloader/start")
+def start_quran_downloader(req: QuranDownloaderRequest):
+    try:
+        return QURAN_DOWNLOADER.start(
+            action=req.action,
+            reciter_name=req.reciter_name,
+            folder=req.folder,
+            output_root=req.output_root,
+            auto_update_metadata=req.auto_update_metadata,
+            remove_comments=req.remove_comments,
+            remove_personal_tags=req.remove_personal_tags,
+        )
+    except (NotADirectoryError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except requests.RequestException as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not validate QuranicAudio reciter: {error}",
+        ) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.get("/api/quran-downloader/status/{job_id}")
+def quran_downloader_status(job_id: str):
+    try:
+        return QURAN_DOWNLOADER.status(job_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 

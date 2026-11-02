@@ -87,6 +87,7 @@ let bulkRows = [];
 
 const sectionTabs = [...document.querySelectorAll('[role="tab"][aria-controls]')];
 const generatorTab = document.getElementById('generatorTab');
+const downloaderTab = document.getElementById('downloaderTab');
 const sectionPanels = sectionTabs.map((tab) =>
   document.getElementById(tab.getAttribute('aria-controls'))
 );
@@ -961,6 +962,195 @@ btnStartGenerator.addEventListener('click', async () => {
     generatorStatus.className = 'text-xs text-rose-300';
     generatorStatus.textContent = `Could not start generator: ${error.message}`;
     setGeneratorBusy(false);
+  }
+});
+
+const downloaderAction = document.getElementById('downloaderAction');
+const downloaderReciterField = document.getElementById('downloaderReciterField');
+const downloaderReciter = document.getElementById('downloaderReciter');
+const downloaderOutputRootField = document.getElementById('downloaderOutputRootField');
+const downloaderOutputRoot = document.getElementById('downloaderOutputRoot');
+const downloaderFolderField = document.getElementById('downloaderFolderField');
+const downloaderFolder = document.getElementById('downloaderFolder');
+const downloaderAutoMetadata = document.getElementById('downloaderAutoMetadata');
+const downloaderRemoveComments = document.getElementById('downloaderRemoveComments');
+const downloaderRemovePersonalTags = document.getElementById('downloaderRemovePersonalTags');
+const btnLoadDownloaderOptions = document.getElementById('btnLoadDownloaderOptions');
+const downloaderOptionsStatus = document.getElementById('downloaderOptionsStatus');
+const btnStartDownloader = document.getElementById('btnStartDownloader');
+const downloaderStatus = document.getElementById('downloaderStatus');
+const downloaderProgressPanel = document.getElementById('downloaderProgressPanel');
+const downloaderProgressText = document.getElementById('downloaderProgressText');
+const downloaderProgressCount = document.getElementById('downloaderProgressCount');
+const downloaderProgressBar = document.getElementById('downloaderProgressBar');
+const downloaderLog = document.getElementById('downloaderLog');
+let downloaderOptionsLoaded = false;
+let downloaderLoadingOptions = false;
+let downloaderRunning = false;
+let downloaderJobId = null;
+
+function updateDownloaderAction() {
+  const isDownload = downloaderAction.value === 'download';
+  downloaderReciterField.classList.toggle('hidden', !isDownload);
+  downloaderOutputRootField.classList.toggle('hidden', !isDownload);
+  downloaderFolderField.classList.toggle('hidden', isDownload);
+  downloaderAutoMetadata.closest('label').classList.toggle('hidden', !isDownload);
+  downloaderRemoveComments.closest('label').classList.toggle('hidden', isDownload);
+  downloaderRemovePersonalTags.closest('label').classList.toggle('hidden', isDownload);
+  btnStartDownloader.textContent = isDownload ? 'Start Download' : 'Update Metadata';
+}
+
+function setDownloaderBusy(busy) {
+  downloaderRunning = busy;
+  const disabled = busy || (downloaderAction.value === 'download' && !downloaderOptionsLoaded);
+  btnStartDownloader.disabled = disabled;
+  btnStartDownloader.classList.toggle('bg-violet-600', !disabled);
+  btnStartDownloader.classList.toggle('hover:bg-violet-500', !disabled);
+  btnStartDownloader.classList.toggle('text-white', !disabled);
+  btnStartDownloader.classList.toggle('bg-slate-800', disabled);
+  btnStartDownloader.classList.toggle('text-slate-500', disabled);
+  btnStartDownloader.classList.toggle('cursor-not-allowed', disabled);
+  [
+    downloaderAction,
+    downloaderReciter,
+    downloaderOutputRoot,
+    downloaderFolder,
+    downloaderAutoMetadata,
+    downloaderRemoveComments,
+    downloaderRemovePersonalTags
+  ].forEach((control) => {
+    control.disabled = busy || (control === downloaderReciter && !downloaderOptionsLoaded);
+  });
+  btnLoadDownloaderOptions.disabled = busy || downloaderLoadingOptions;
+}
+
+async function loadDownloaderOptions(forceRefresh = false) {
+  if (downloaderLoadingOptions || downloaderRunning) return;
+  downloaderLoadingOptions = true;
+  btnLoadDownloaderOptions.disabled = true;
+  downloaderOptionsStatus.textContent = 'Loading reciters from QuranicAudio...';
+  try {
+    const suffix = forceRefresh ? '?refresh=true' : '';
+    const response = await fetch(`/api/quran-downloader/options${suffix}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Could not load downloader options.');
+    const oldReciter = downloaderReciter.value;
+    setSelectOptions(
+      downloaderReciter,
+      'Choose a reciter',
+      data.reciters.map(({ name }) => ({ value: name, label: name }))
+    );
+    if ([...downloaderReciter.options].some((option) => option.value === oldReciter)) {
+      downloaderReciter.value = oldReciter;
+    }
+    if (!downloaderOutputRoot.value.trim()) {
+      downloaderOutputRoot.value = data.output_root;
+    }
+    downloaderOptionsLoaded = true;
+    downloaderOptionsStatus.textContent = `Loaded ${data.reciters.length} downloadable reciters.`;
+  } catch (error) {
+    downloaderOptionsLoaded = false;
+    downloaderOptionsStatus.textContent = `Could not load reciters: ${error.message}`;
+  } finally {
+    downloaderLoadingOptions = false;
+    setDownloaderBusy(downloaderRunning);
+  }
+}
+
+async function pollDownloaderJob(jobId) {
+  while (downloaderJobId === jobId) {
+    try {
+      const response = await fetch(`/api/quran-downloader/status/${encodeURIComponent(jobId)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not read downloader status.');
+      const percent = data.total ? Math.round((data.completed / data.total) * 100) : 0;
+      downloaderProgressCount.textContent = `${data.completed} / ${data.total}`;
+      downloaderProgressBar.style.width = `${percent}%`;
+      downloaderProgressText.textContent = data.status === 'running'
+        ? `Processing ${data.action === 'download' ? 'reciter downloads' : 'metadata'}...`
+        : `${data.status[0].toUpperCase()}${data.status.slice(1)}`;
+      downloaderLog.textContent = data.log.join('\n');
+      downloaderLog.scrollTop = downloaderLog.scrollHeight;
+
+      if (['completed', 'partial', 'failed'].includes(data.status)) {
+        downloaderStatus.className =
+          `text-xs ${data.status === 'completed' ? 'text-emerald-400' : data.status === 'partial' ? 'text-amber-300' : 'text-rose-300'}`;
+        downloaderStatus.textContent = data.status === 'completed'
+          ? `Operation complete. Files are in ${data.output_folder}.`
+          : data.status === 'partial'
+            ? `Operation partially complete. ${data.failures[0] || 'See the log for details.'}`
+            : `Operation failed: ${data.failures[0] || 'see the log for details.'}`;
+        downloaderJobId = null;
+        setDownloaderBusy(false);
+        return;
+      }
+    } catch (error) {
+      downloaderStatus.textContent = `Waiting for downloader status: ${error.message}`;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+  }
+}
+
+btnLoadDownloaderOptions.addEventListener('click', () => loadDownloaderOptions(true));
+downloaderTab.addEventListener('click', () => {
+  if (!downloaderOptionsLoaded) loadDownloaderOptions();
+});
+downloaderAction.addEventListener('change', () => {
+  updateDownloaderAction();
+  setDownloaderBusy(downloaderRunning);
+});
+updateDownloaderAction();
+
+btnStartDownloader.addEventListener('click', async () => {
+  const action = downloaderAction.value;
+  const reciterName = downloaderReciter.value;
+  const folder = downloaderFolder.value.trim();
+  const outputRoot = downloaderOutputRoot.value.trim();
+  if (action === 'download' && (!downloaderOptionsLoaded || !reciterName)) {
+    downloaderStatus.textContent = 'Load reciters and choose one before downloading.';
+    return;
+  }
+  if (action === 'metadata' && !folder) {
+    downloaderStatus.textContent = 'Enter an existing MP3 folder before updating metadata.';
+    return;
+  }
+  if (action === 'download' && !outputRoot) {
+    downloaderStatus.textContent = 'Enter the folder where you want to save the downloads.';
+    return;
+  }
+
+  const description = action === 'download'
+    ? `Download all 114 surahs for ${reciterName} into a new folder under:\n\n${outputRoot}`
+    : `Update metadata for every Quran MP3 in this folder? The script expects exactly 114 MP3 files.\n\n${folder}`;
+  const impact = action === 'download'
+    ? 'Existing MP3 files will be skipped.'
+    : 'This rewrites ID3 tags and cover art in the selected MP3 files.';
+  if (!window.confirm(`${description}\n\n${impact}`)) return;
+
+  downloaderProgressPanel.classList.remove('hidden');
+  downloaderProgressBar.style.width = '0%';
+  downloaderProgressCount.textContent = '0 / 0';
+  downloaderLog.textContent = '';
+  downloaderStatus.className = 'text-xs text-slate-400';
+  downloaderStatus.textContent = 'Starting Quran downloader...';
+  setDownloaderBusy(true);
+  try {
+    const job = await postCapcutJson('/api/quran-downloader/start', {
+      action,
+      reciter_name: action === 'download' ? reciterName : null,
+      folder: action === 'metadata' ? folder : null,
+      output_root: outputRoot,
+      auto_update_metadata: downloaderAutoMetadata.checked,
+      remove_comments: downloaderRemoveComments.checked,
+      remove_personal_tags: downloaderRemovePersonalTags.checked
+    });
+    downloaderJobId = job.job_id;
+    downloaderStatus.textContent = 'Quran downloader started...';
+    await pollDownloaderJob(job.job_id);
+  } catch (error) {
+    downloaderStatus.className = 'text-xs text-rose-300';
+    downloaderStatus.textContent = `Could not start Quran downloader: ${error.message}`;
+    setDownloaderBusy(false);
   }
 });
 // =========================================================================
