@@ -3,18 +3,20 @@ Quran SRT Sync - Command Line Interface (CLI)
 Automated Quran subtitle synchronization for video editing.
 """
 
+import argparse
+import io
 import os
 import sys
-import argparse
 from pathlib import Path
 
 # Enable UTF-8 console output for Windows terminals
-if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
-    try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+for stream in (sys.stdout, sys.stderr):
+    if (
+        isinstance(stream, io.TextIOWrapper)
+        and stream.encoding
+        and stream.encoding.lower() != 'utf-8'
+    ):
+        stream.reconfigure(encoding='utf-8', errors='replace')
 
 # Ensure local core imports work
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -53,9 +55,15 @@ def run_bulk(args) -> int:
         return 1
 
     succeeded = 0
+    skipped = 0
     failed = 0
     for audio_path, srt_path in pairing.matches:
         out_path = corrected_dir / f"{srt_path.stem}_corrected.srt"
+        if out_path.exists():
+            print(f"\nSkipping {audio_path.name}: output already exists at {out_path}")
+            skipped += 1
+            continue
+
         print(f"\nProcessing {audio_path.name} with {srt_path.name}")
         try:
             entries = read_srt_file(str(srt_path))
@@ -92,7 +100,8 @@ def run_bulk(args) -> int:
             failed += 1
 
     print(
-        f"\nBulk processing complete: {succeeded} succeeded, {failed} failed; "
+        f"\nBulk processing complete: {succeeded} succeeded, {skipped} skipped, "
+        f"{failed} failed; "
         f"{len(pairing.errors)} pairing issue(s)."
     )
     print(f"Corrected SRT files: {corrected_dir}")

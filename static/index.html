@@ -65,6 +65,13 @@
       border-color: #10b981 !important;
       animation: pulse-emerald 2s infinite;
     }
+    @keyframes audio-progress {
+      from { transform: translateX(-110%); }
+      to { transform: translateX(310%); }
+    }
+    .audio-progress-indicator {
+      animation: audio-progress 1.5s ease-in-out infinite;
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans selection:bg-brand-500 selection:text-white">
@@ -121,7 +128,7 @@
         <div class="space-y-4">
           <p class="text-xs text-slate-400">Enter local folder paths. MP3 files are processed first in filename order, then matched with numbered <code>*_arabic.srt</code> files. Corrected Arabic SRT files are saved in an <code>srt</code> subfolder inside the MP3 folder, using the matched <code>*_arabic.srt</code> filename.</p>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <label class="space-y-1.5">
               <span class="text-xs font-medium text-slate-300">MP3 folder</span>
               <input id="bulkAudioDir" type="text" autocomplete="off" placeholder="C:\Quran\audio" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
@@ -129,6 +136,15 @@
             <label class="space-y-1.5">
               <span class="text-xs font-medium text-slate-300">Arabic SRT folder</span>
               <input id="bulkSrtDir" type="text" autocomplete="off" value="__DEFAULT_ARABIC_SRT_DIR__" placeholder="C:\Quran\srt" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
+            </label>
+            <label class="space-y-1.5">
+              <span class="text-xs font-medium text-slate-300">Speech Alignment Model</span>
+              <select id="bulkWhisperModel" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-brand-500">
+                <option value="small" selected>Whisper Small (Recommended)</option>
+                <option value="medium">Whisper Medium (Most accurate, slowest)</option>
+                <option value="base">Whisper Base (Faster)</option>
+                <option value="tiny">Whisper Tiny (Fastest, lower accuracy)</option>
+              </select>
             </label>
           </div>
 
@@ -138,6 +154,9 @@
             </button>
             <button id="btnBulkStart" type="button" disabled class="px-4 py-2 rounded-xl bg-slate-800 text-slate-500 font-medium text-xs cursor-not-allowed transition">
               Start Bulk Sync
+            </button>
+            <button id="btnBulkStop" type="button" aria-label="Stop bulk synchronization" hidden disabled class="px-4 py-2 rounded-xl bg-red-950 hover:bg-red-900 text-red-200 font-medium text-xs border border-red-800 transition">
+              Stop Bulk Sync
             </button>
             <span id="bulkStatus" class="text-xs text-slate-400" role="status">Choose both folders, then find matches.</span>
           </div>
@@ -169,91 +188,163 @@
         </div>
     </section>
 
-    <section id="capcutSection" role="tabpanel" aria-labelledby="capcutTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+    <section id="capcutSection" role="tabpanel" aria-labelledby="capcutTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
         <h2 id="capcutHeading" class="sr-only">CapCut Timing Updater</h2>
         <div class="space-y-4">
-          <p class="text-xs text-slate-400">
-            Scans the CapCut projects folder first, then matches each numbered project such as
-            <code>1. Fotiha - الفاتحة</code> to <code>1_arabic.srt</code>. Preview checks every subtitle text before proposing timing changes.
-            Consecutive split clips can match one SRT subtitle; their outer edges follow the SRT timing and internal split points are scaled proportionally. A preview never writes project files.
-          </p>
+          <label class="block space-y-1">
+            <span class="text-xs font-medium text-slate-300">Projects folder</span>
+            <input id="capcutProjectsDir" type="text" autocomplete="off" value="__DEFAULT_CAPCUT_PROJECTS_DIR__" placeholder="C:\Users\...\CapCut\User Data\Projects\com.lveditor.draft" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
+          </label>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <label class="space-y-1.5">
-              <span class="text-xs font-medium text-slate-300">CapCut projects folder</span>
-              <input id="capcutProjectsDir" type="text" autocomplete="off" value="__DEFAULT_CAPCUT_PROJECTS_DIR__" placeholder="C:\Users\...\CapCut\User Data\Projects\com.lveditor.draft" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
-            </label>
-            <label class="space-y-1.5">
-              <span class="text-xs font-medium text-slate-300">Arabic SRT folder</span>
-              <input id="capcutSrtDir" type="text" autocomplete="off" value="__DEFAULT_ARABIC_SRT_DIR__" placeholder="C:\Quran\srt\arabic" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
-            </label>
-          </div>
+          <div class="grid grid-cols-1 gap-5 md:grid-cols-2 md:divide-x md:divide-slate-800">
+            <section class="space-y-3" aria-labelledby="capcutAudioHeading">
+              <div class="flex items-center gap-2">
+                <svg class="h-4 w-4 text-amber-300" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 18V5l12-2v13M9 18c0 1.1-1.6 2-3.5 2S2 19.1 2 18s1.6-2 3.5-2S9 16.9 9 18Zm12-2c0 1.1-1.6 2-3.5 2S14 16.1 14 15s1.6-2 3.5-2 3.5.9 3.5 2Z" />
+                </svg>
+                <h3 id="capcutAudioHeading" class="text-sm font-semibold text-slate-200">Audio</h3>
+              </div>
+              <label class="block space-y-1">
+                <span class="text-xs font-medium text-slate-300">MP3 folder</span>
+                <input id="capcutAudioDir" type="text" autocomplete="off" placeholder="C:\Quran\audio" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
+              </label>
+              <label class="flex items-center gap-2 text-xs text-slate-300">
+                <input id="capcutAudioRemoveOld" type="checkbox" checked class="accent-brand-500">
+                <span>Remove unreferenced MP3s</span>
+              </label>
+              <div class="flex items-center gap-2">
+                <button id="btnCapcutAudioPreview" type="button" aria-label="Preview audio updates" title="Preview audio updates" class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-200 border border-slate-700 transition hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                  <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" />
+                    <circle cx="12" cy="12" r="2.5" />
+                  </svg>
+                  <span class="sr-only">Preview audio updates</span>
+                </button>
+                <button id="btnCapcutAudioApply" type="button" aria-label="Apply audio updates" title="Apply audio updates" disabled class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-500 cursor-not-allowed transition">
+                  <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" />
+                  </svg>
+                  <span class="sr-only">Apply audio updates</span>
+                </button>
+                <span id="capcutAudioStatus" class="text-xs text-slate-400" role="status" aria-live="polite">Ready</span>
+              </div>
+              <div id="capcutAudioProgress" class="hidden rounded-lg border border-brand-500/25 bg-brand-500/5 p-3" role="status" aria-live="polite">
+                <div class="flex items-center gap-2 text-sm font-medium text-brand-300">
+                  <svg class="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                  </svg>
+                  <span id="capcutAudioProgressMessage">Working...</span>
+                </div>
+                <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800" aria-hidden="true">
+                  <div class="audio-progress-indicator h-full w-1/3 rounded-full bg-brand-500"></div>
+                </div>
+                <p class="mt-2 text-[11px] text-slate-400">Keep this page open while updating.</p>
+              </div>
+              <div id="capcutAudioSummary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2" aria-live="polite"></div>
+              <div id="capcutAudioIssues" class="hidden rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200" role="status"></div>
+              <div id="capcutAudioProjectsPanel" class="hidden overflow-x-auto rounded-xl border border-slate-800">
+                <table class="w-full text-left text-xs">
+                  <thead class="bg-slate-800/70 text-slate-400 uppercase tracking-wider">
+                    <tr>
+                      <th class="px-3 py-2">Update</th>
+                      <th class="px-3 py-2">Project / MP3 link</th>
+                      <th class="px-3 py-2">Audio and background endpoints</th>
+                      <th class="px-3 py-2">Status and review details</th>
+                    </tr>
+                  </thead>
+                  <tbody id="capcutAudioProjectsList" class="divide-y divide-slate-800"></tbody>
+                </table>
+              </div>
+            </section>
 
-          <div class="flex flex-wrap items-center gap-3">
-            <button id="btnCapcutPreview" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs border border-slate-700 transition">
-              Preview Matches
-            </button>
-            <button id="btnCapcutApply" type="button" disabled class="px-4 py-2 rounded-xl bg-slate-800 text-slate-500 font-medium text-xs cursor-not-allowed transition">
-              Apply Selected Updates
-            </button>
-            <span id="capcutStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
-              Choose folders, then preview. No project files are changed until you apply.
-            </span>
-          </div>
-          <p class="text-[11px] text-slate-500">
-            Approved timing behavior is applied automatically: keep extra intro clips, use exact SRT times, and extend project duration when needed. Any overlap is shown in the preview.
-          </p>
-
-          <div id="capcutSummary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2" aria-live="polite"></div>
-          <div id="capcutIssues" class="hidden rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200" role="status"></div>
-          <div id="capcutProjectsPanel" class="hidden overflow-x-auto rounded-xl border border-slate-800">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-800/70 text-slate-400 uppercase tracking-wider">
-                <tr>
-                  <th class="px-3 py-2">Update</th>
-                  <th class="px-3 py-2">Project / SRT</th>
-                  <th class="px-3 py-2">Text verification</th>
-                  <th class="px-3 py-2">Status and review details</th>
-                </tr>
-              </thead>
-              <tbody id="capcutProjectsList" class="divide-y divide-slate-800"></tbody>
-            </table>
+            <section class="space-y-3 md:pl-5" aria-labelledby="capcutSrtHeading">
+              <div class="flex items-center gap-2">
+                <svg class="h-4 w-4 text-emerald-300" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14 3v6h6M9 13h6M9 17h6" />
+                </svg>
+                <h3 id="capcutSrtHeading" class="text-sm font-semibold text-slate-200">Subtitles</h3>
+              </div>
+              <label class="block space-y-1">
+                <span class="text-xs font-medium text-slate-300">Arabic SRT folder</span>
+                <input id="capcutSrtDir" type="text" autocomplete="off" value="__DEFAULT_ARABIC_SRT_DIR__" placeholder="C:\Quran\srt\arabic" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-brand-500">
+              </label>
+              <label class="flex items-center gap-2 text-xs text-slate-300">
+                <input id="capcutSkipInvalidDurations" type="checkbox" class="accent-brand-500">
+                <span>Skip invalid-duration entries</span>
+              </label>
+              <div class="flex items-center gap-2">
+                <button id="btnCapcutPreview" type="button" aria-label="Preview subtitle matches" title="Preview subtitle matches" class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-200 border border-slate-700 transition hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                  <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" />
+                    <circle cx="12" cy="12" r="2.5" />
+                  </svg>
+                  <span class="sr-only">Preview subtitle matches</span>
+                </button>
+                <button id="btnCapcutApply" type="button" aria-label="Apply selected subtitle updates" title="Apply selected subtitle updates" disabled class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-500 cursor-not-allowed transition">
+                  <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" />
+                  </svg>
+                  <span class="sr-only">Apply selected subtitle updates</span>
+                </button>
+                <span id="capcutStatus" class="text-xs text-slate-400" role="status" aria-live="polite">Ready</span>
+              </div>
+              <p class="text-[11px] text-slate-500">Subtitle text is checked before timing changes.</p>
+              <div id="capcutSummary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2" aria-live="polite"></div>
+              <div id="capcutIssues" class="hidden rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200" role="status"></div>
+              <div id="capcutProjectsPanel" class="hidden overflow-x-auto rounded-xl border border-slate-800">
+                <table class="w-full text-left text-xs">
+                  <thead class="bg-slate-800/70 text-slate-400 uppercase tracking-wider">
+                    <tr>
+                      <th class="px-3 py-2">Update</th>
+                      <th class="px-3 py-2">Project / SRT</th>
+                      <th class="px-3 py-2">Text verification</th>
+                      <th class="px-3 py-2">Status and review details</th>
+                    </tr>
+                  </thead>
+                  <tbody id="capcutProjectsList" class="divide-y divide-slate-800"></tbody>
+                </table>
+              </div>
+            </section>
           </div>
         </div>
     </section>
 
-    <section id="generatorSection" role="tabpanel" aria-labelledby="generatorTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-      <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Quran SRT Generator</h2>
-      <div class="mt-4 space-y-4">
-        <p class="text-xs text-slate-400">
-          Generate Arabic and translation SRTs plus CSV files using the Quran subtitle generator script.
-          Choices are loaded from Quran.com. The generator writes to its configured output root and may
-          overwrite existing CSV/SRT files with the same names.
-        </p>
-
-        <div class="flex flex-wrap items-center gap-3">
-          <button id="btnLoadGeneratorOptions" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs border border-slate-700 transition">
-            Load Reciters &amp; Translations
+    <section id="generatorSection" role="tabpanel" aria-labelledby="generatorTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+      <h2 class="flex items-center gap-2 text-sm font-semibold text-slate-200">
+        <svg class="h-4 w-4 text-sky-300" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M14 3v6h6M9 14h6M9 18h6" />
+        </svg>
+        Generate SRTs
+      </h2>
+      <div class="mt-3 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnLoadGeneratorOptions" type="button" aria-label="Load reciters and translations" title="Load reciters and translations" class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-200 border border-slate-700 transition hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
+            <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20 7v5h-5M4 17v-5h5" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3" />
+            </svg>
+            <span class="sr-only">Load reciters and translations</span>
           </button>
-          <span id="generatorOptionsStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
-            Load choices from Quran.com before starting.
-          </span>
+          <span id="generatorOptionsStatus" class="text-xs text-slate-400" role="status" aria-live="polite">Load options to begin.</span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label class="space-y-1.5">
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <label class="space-y-1">
             <span class="text-xs font-medium text-slate-300">Surah</span>
             <select id="generatorSurah" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
               <option value="1">Surah 1</option>
             </select>
           </label>
-          <label class="space-y-1.5">
+          <label class="space-y-1">
             <span class="text-xs font-medium text-slate-300">Reciter</span>
             <select id="generatorReciter" disabled class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50">
               <option value="">Load reciter choices first</option>
             </select>
           </label>
-          <label class="space-y-1.5 md:col-span-2">
+          <label class="space-y-1">
             <span class="text-xs font-medium text-slate-300">Translation</span>
             <select id="generatorTranslation" disabled class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50">
               <option value="">Load translation choices first</option>
@@ -261,14 +352,14 @@
           </label>
         </div>
 
-        <div class="flex flex-wrap gap-x-6 gap-y-3">
+        <div class="flex flex-wrap gap-x-5 gap-y-2">
           <label class="flex items-center gap-2 text-xs text-slate-300">
             <input id="generatorDownloadAudio" type="checkbox" class="accent-sky-500">
             Download audio
           </label>
           <label class="flex items-center gap-2 text-xs text-slate-300">
             <input id="generatorCleanTranslation" type="checkbox" checked class="accent-sky-500">
-            Clean translation text
+            Clean translation
           </label>
           <label class="flex items-center gap-2 text-xs text-slate-300">
             <input id="generatorAddNumbers" type="checkbox" checked class="accent-sky-500">
@@ -276,17 +367,20 @@
           </label>
         </div>
 
-        <div class="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-xs text-slate-300">
-          Output root: <code id="generatorOutputRoot" class="break-all text-sky-300">Load generator choices to view</code>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="text-slate-400">Output:</span>
+          <code id="generatorOutputRoot" class="break-all text-sky-300">Load choices to view</code>
+          <span class="text-amber-300/80">May overwrite existing SRT/CSV files.</span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <button id="btnStartGenerator" type="button" disabled class="px-4 py-2 rounded-xl bg-slate-800 text-slate-500 font-medium text-xs cursor-not-allowed transition">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnStartGenerator" type="button" disabled class="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-xs font-medium text-slate-500 cursor-not-allowed transition">
+            <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3" />
+            </svg>
             Generate
           </button>
-          <span id="generatorStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
-            Choose a surah, reciter, and translation.
-          </span>
+          <span id="generatorStatus" class="text-xs text-slate-400" role="status" aria-live="polite">Choose a surah, reciter, and translation.</span>
         </div>
 
         <div id="generatorProgressPanel" class="hidden space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3" aria-live="polite">
@@ -302,56 +396,58 @@
       </div>
     </section>
 
-    <section id="downloaderSection" role="tabpanel" aria-labelledby="downloaderTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-      <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Quran Audio Downloader</h2>
-      <div class="mt-4 space-y-4">
-        <p class="text-xs text-slate-400">
-          Download all 114 surahs from QuranicAudio or update tags and cover art for an existing Quran MP3 folder.
-          Downloads are saved in a new reciter-named folder inside the selected save directory.
-        </p>
-
-        <div class="flex flex-wrap items-center gap-3">
-          <button id="btnLoadDownloaderOptions" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs border border-slate-700 transition">
-            Load Reciters
+    <section id="downloaderSection" role="tabpanel" aria-labelledby="downloaderTab" hidden class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+      <h2 class="flex items-center gap-2 text-sm font-semibold text-slate-200">
+        <svg class="h-4 w-4 text-violet-300" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3" />
+        </svg>
+        Download Quran
+      </h2>
+      <div class="mt-3 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnLoadDownloaderOptions" type="button" aria-label="Refresh reciters" title="Refresh reciters" class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-200 border border-slate-700 transition hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+            <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20 7v5h-5M4 17v-5h5" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3" />
+            </svg>
+            <span class="sr-only">Refresh reciters</span>
           </button>
-          <span id="downloaderOptionsStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
-            Load reciters from QuranicAudio before downloading.
-          </span>
+          <span id="downloaderOptionsStatus" class="text-xs text-slate-400" role="status" aria-live="polite">Reciters load automatically.</span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label class="space-y-1.5">
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <label class="space-y-1">
             <span class="text-xs font-medium text-slate-300">Action</span>
             <select id="downloaderAction" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-violet-500">
               <option value="download">Download all 114 surahs</option>
-              <option value="metadata">Update metadata for an existing folder</option>
+              <option value="metadata">Update folder metadata</option>
             </select>
           </label>
-          <label id="downloaderReciterField" class="space-y-1.5">
+          <label id="downloaderReciterField" class="space-y-1">
             <span class="text-xs font-medium text-slate-300">Reciter</span>
             <select id="downloaderReciter" disabled class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-violet-500 disabled:opacity-50">
               <option value="">Load reciter choices first</option>
             </select>
           </label>
-          <label id="downloaderOutputRootField" class="space-y-1.5 md:col-span-2">
-            <span class="text-xs font-medium text-slate-300">Save downloads in</span>
+          <label id="downloaderOutputRootField" class="space-y-1 md:col-span-2">
+            <span class="text-xs font-medium text-slate-300">Save to</span>
             <input id="downloaderOutputRoot" type="text" autocomplete="off" value="C:\QuroniKarim" placeholder="C:\QuroniKarim" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-violet-500">
-            <span class="block text-[11px] text-slate-500">A new folder named after the reciter will be created here for the MP3 files.</span>
+            <span class="block text-[11px] text-slate-500">Creates a reciter folder here.</span>
           </label>
-          <label id="downloaderFolderField" class="hidden space-y-1.5 md:col-span-2">
-            <span class="text-xs font-medium text-slate-300">Existing Quran MP3 folder</span>
+          <label id="downloaderFolderField" class="hidden space-y-1 md:col-span-2">
+            <span class="text-xs font-medium text-slate-300">MP3 folder</span>
             <input id="downloaderFolder" type="text" autocomplete="off" placeholder="C:\Quran\Reciter" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-violet-500">
           </label>
         </div>
 
-        <div class="flex flex-wrap gap-x-6 gap-y-3">
+        <div class="flex flex-wrap gap-x-5 gap-y-2">
           <label class="flex items-center gap-2 text-xs text-slate-300">
             <input id="downloaderAutoMetadata" type="checkbox" checked class="accent-violet-500">
-            Update metadata after download
+            Update metadata
           </label>
           <label class="flex items-center gap-2 text-xs text-slate-300">
             <input id="downloaderRemoveComments" type="checkbox" checked class="accent-violet-500">
-            Remove comment tags
+            Remove comments
           </label>
           <label class="flex items-center gap-2 text-xs text-slate-300">
             <input id="downloaderRemovePersonalTags" type="checkbox" checked class="accent-violet-500">
@@ -359,13 +455,14 @@
           </label>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <button id="btnStartDownloader" type="button" disabled class="px-4 py-2 rounded-xl bg-slate-800 text-slate-500 font-medium text-xs cursor-not-allowed transition">
-            Start Download
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnStartDownloader" type="button" disabled class="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-xs font-medium text-slate-500 cursor-not-allowed transition">
+            <svg class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3" />
+            </svg>
+            <span id="downloaderStartLabel">Download</span>
           </button>
-          <span id="downloaderStatus" class="text-xs text-slate-400" role="status" aria-live="polite">
-            Choose an action and load reciters to begin.
-          </span>
+          <span id="downloaderStatus" class="text-xs text-slate-400" role="status" aria-live="polite">Choose an action to begin.</span>
         </div>
 
         <div id="downloaderProgressPanel" class="hidden space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3" aria-live="polite">
@@ -643,6 +740,6 @@
     <p>Quran SRT Sync &bull; Built with PyTorch, Whisper, SoundFile & FastAPI &bull; Formatted for video production</p>
   </footer>
 
-  <script src="/static/app.js?v=quran-save-root-20261102"></script>
+  <script src="/static/app.js?v=capcut-audio-progress-20261208"></script>
 </body>
 </html>

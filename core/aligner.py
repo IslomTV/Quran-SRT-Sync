@@ -9,6 +9,8 @@ Synchronizes Arabic Quran subtitle text with recitation audio using a hybrid pip
 """
 
 import difflib
+from collections.abc import Callable
+
 import numpy as np
 import whisper
 
@@ -16,14 +18,13 @@ from .normalizer import (
     normalize_arabic,
     arabic_phonetic_similarity,
     get_phonetic_skeleton,
-    tokenize_with_spans
 )
 from .audio import (
     load_and_resample_audio,
     compute_vad_and_pauses,
     refine_boundary_with_energy
 )
-from .srt_parser import sec_to_time_str, time_str_to_sec
+from .srt_parser import sec_to_time_str
 
 
 # Global cached whisper models to avoid reloading on every request
@@ -60,15 +61,19 @@ def _transcribe_words_in_chunks(
     audio: np.ndarray,
     model_name: str,
     sample_rate: int = 16000,
-    overlap_seconds: int = 2
+    overlap_seconds: int = 2,
+    progress_callback: Callable[[int, int], None] | None = None
 ) -> list[dict]:
     model = get_whisper_model(model_name)
     chunk_seconds = 20
     chunk_samples = chunk_seconds * sample_rate
     step_samples = (chunk_seconds - overlap_seconds) * sample_rate
+    chunk_count = (len(audio) + step_samples - 1) // step_samples
     words = []
 
-    for chunk_start in range(0, len(audio), step_samples):
+    for chunk_index, chunk_start in enumerate(range(0, len(audio), step_samples)):
+        if progress_callback:
+            progress_callback(chunk_index, chunk_count)
         chunk_end = min(chunk_start + chunk_samples, len(audio))
         result = model.transcribe(
             audio[chunk_start:chunk_end],
@@ -106,10 +111,6 @@ def _untranscribed_speech_ratio(asr_words: list[dict], vad_info: dict) -> float:
         covered[start:end] = True
 
     return float(np.count_nonzero(speech_mask & ~covered) / np.count_nonzero(speech_mask))
-
-
-def _largest_unmatched_srt_run(srt_entries: list[dict], asr_words: list[dict]) -> int:
-    return _srt_alignment_misses(srt_entries, asr_words)[0]
 
 
 def _srt_alignment_misses(
@@ -171,9 +172,11 @@ class QuranAligner:
         progress_callback=None
     ):
         self.whisper_model_name = whisper_model_name
-        self.progress_callback = progress_callback or (lambda step, total, msg: None)
+        self.progress_callback = progress_callback or (
+            lambda _step, _total, _msg: None
+        )
 
-    def _notify(self, step: int, total: int, msg: str):
+    def _notify(self, step: float, total: int, msg: str):
         self.progress_callback(step, total, msg)
 
     def synchronize(
@@ -203,7 +206,7 @@ class QuranAligner:
         # Step 1: Audio Loading & Resampling
         # =====================================================================
         self._notify(1, TOTAL_STEPS, "Loading audio and resampling to 16 kHz float32...")
-        audio_16k, total_duration, orig_sr = load_and_resample_audio(audio_path, target_sr=16000)
+        audio_16k, total_duration, _orig_sr = load_and_resample_audio(audio_path, target_sr=16000)
 
         # =====================================================================
         # Step 2: Acoustic Energy & VAD Pause Detection
@@ -219,7 +222,21 @@ class QuranAligner:
         used_model_name = requested_model_name
 
         def transcribe_words(model_name: str, overlap_seconds: int = 2) -> list[dict]:
-            return _transcribe_words_in_chunks(audio_16k, model_name, overlap_seconds=overlap_seconds)
+            def report_chunk_progress(chunk_index: int, chunk_count: int) -> None:
+                step = 3 + (chunk_index / chunk_count)
+                self._notify(
+                    step,
+                    TOTAL_STEPS,
+                    f"Whisper {model_name}: transcribing audio chunk "
+                    f"{chunk_index + 1} of {chunk_count}..."
+                )
+
+            return _transcribe_words_in_chunks(
+                audio_16k,
+                model_name,
+                overlap_seconds=overlap_seconds,
+                progress_callback=report_chunk_progress
+            )
 
         asr_words = transcribe_words(used_model_name)
 

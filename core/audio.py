@@ -114,10 +114,6 @@ def compute_vad_and_pauses(
 
     is_speech = rms > speech_threshold
 
-    # Morphological closing/opening to remove micro-glitches < 80ms
-    min_speech_frames = int(round(0.08 / hop_sec))
-    min_pause_frames = int(round(min_pause_ms / 1000.0 / hop_sec))
-
     # Clean up speech mask
     cleaned_speech = np.copy(is_speech)
 

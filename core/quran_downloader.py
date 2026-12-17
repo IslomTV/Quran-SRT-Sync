@@ -222,14 +222,15 @@ class QuranDownloader:
                 bufsize=1,
                 env=environment,
             )
-            if process.stdout is None:
+            stdout = process.stdout
+            if stdout is None:
                 raise RuntimeError("Could not read Quran downloader output.")
 
             output: queue.Queue[str | None] = queue.Queue()
 
             def read_output() -> None:
                 try:
-                    for line in process.stdout:
+                    for line in stdout:
                         output.put(line)
                 finally:
                     output.put(None)

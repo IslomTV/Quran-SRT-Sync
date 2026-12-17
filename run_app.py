@@ -3,8 +3,8 @@ Quran SRT Sync - Application Launcher
 Starts FastAPI web server and opens the browser.
 """
 
+import io
 import sys
-import os
 import webbrowser
 import threading
 import time
@@ -16,11 +16,13 @@ def open_browser():
 
 if __name__ == '__main__':
     # Ensure UTF-8 output
-    if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
-        try:
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        except Exception:
-            pass
+    stdout = sys.stdout
+    if (
+        isinstance(stdout, io.TextIOWrapper)
+        and stdout.encoding
+        and stdout.encoding.lower() != 'utf-8'
+    ):
+        stdout.reconfigure(encoding='utf-8', errors='replace')
 
     threading.Thread(target=open_browser, daemon=True).start()
 

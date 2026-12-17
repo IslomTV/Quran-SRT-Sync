@@ -2,16 +2,14 @@
 Unit tests for Quran SRT Sync core components.
 """
 
-import os
 import unittest
 from unittest.mock import Mock, patch
-from core.normalizer import (
-    normalize_arabic,
-    strip_tashkeel,
-    arabic_phonetic_similarity,
-    get_phonetic_skeleton
-)
-from core.srt_parser import time_str_to_sec, sec_to_time_str, parse_srt_content, generate_srt_string
+from pathlib import Path
+
+import numpy as np
+
+from core.normalizer import normalize_arabic, arabic_phonetic_similarity
+from core.srt_parser import parse_srt_content, generate_srt_string
 from core.quran_db import detect_surah_from_text
 from core.aligner import (
     QuranAligner,
@@ -71,20 +69,21 @@ class TestQuranSRTSync(unittest.TestCase):
 
     def test_surah_detection(self):
         surah = detect_surah_from_text("الحمد لله رب العالمين الرحمن الرحيم")
-        self.assertIsNotNone(surah)
+        assert surah is not None, "Expected Al-Fatihah to be detected."
         self.assertEqual(surah['number'], 1)
         self.assertEqual(surah['english_name'], "Al-Fatihah")
 
     def test_full_alignment(self):
-        audio_path = r"C:\Users\Family\.gemini\antigravity\scratch\quran-srt-sync\samples\al_fatiha.mp3"
-        srt_path = r"C:\Users\Family\.gemini\antigravity\scratch\quran-srt-sync\samples\al_fatiha_original.srt"
+        samples_dir = Path(__file__).resolve().parents[1] / "samples"
+        audio_path = samples_dir / "al_fatiha.mp3"
+        srt_path = samples_dir / "al_fatiha_original.srt"
         
         from core.srt_parser import read_srt_file
-        entries = read_srt_file(srt_path)
+        entries = read_srt_file(str(srt_path))
         self.assertEqual(len(entries), 7)
 
         aligner = QuranAligner(whisper_model_name='tiny')
-        result = aligner.synchronize(audio_path, entries, mode='preserve')
+        result = aligner.synchronize(str(audio_path), entries, mode='preserve')
 
         synced = result['synced_entries']
         self.assertEqual(len(synced), 7)
@@ -379,15 +378,18 @@ class TestQuranSRTSync(unittest.TestCase):
             {'segments': [{'words': [{'word': ' الحمد', 'start': 19.0, 'end': 19.5}]}]},
             {'segments': [{'words': [{'word': ' لله', 'start': 1.0, 'end': 1.5}]}]}
         ]
+        progress_updates = []
 
         with patch('core.aligner.get_whisper_model', return_value=model):
             words = _transcribe_words_in_chunks(
-                [0.0] * 400000,
+                np.zeros(400000, dtype=np.float32),
                 'base',
-                overlap_seconds=0
+                overlap_seconds=0,
+                progress_callback=lambda current, total: progress_updates.append((current, total))
             )
 
         self.assertEqual(model.transcribe.call_count, 2)
+        self.assertEqual(progress_updates, [(0, 2), (1, 2)])
         self.assertEqual(len(model.transcribe.call_args_list[0].args[0]), 320000)
         self.assertEqual(len(model.transcribe.call_args_list[1].args[0]), 80000)
         self.assertEqual([word['start'] for word in words], [19.0, 21.0])

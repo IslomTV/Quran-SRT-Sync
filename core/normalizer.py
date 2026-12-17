@@ -5,7 +5,7 @@ This normalizer is used strictly for matching, alignment, and phonetic distance 
 """
 
 import re
-import unicodedata
+
 from difflib import SequenceMatcher
 
 # Unicode ranges for Quranic marks, pauses, and signs

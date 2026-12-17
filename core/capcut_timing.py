@@ -26,6 +26,7 @@ class Subtitle:
     start: int
     end: int
     text: str
+    timing_valid: bool = True
 
 
 @dataclass
@@ -55,7 +56,27 @@ class ProjectPlan:
 
     @property
     def eligible(self) -> bool:
-        return bool(self.mapping) and not self.blockers
+        return bool(self.updatable_mapping) and not self.blockers
+
+    @property
+    def updatable_mapping(self) -> list[tuple[int, tuple[int, ...]]]:
+        return [
+            (srt_index, capcut_indices)
+            for srt_index, capcut_indices in self.mapping
+            if self.srt_subtitles[srt_index].timing_valid
+        ]
+
+    @property
+    def invalid_duration_mapping(self) -> list[tuple[int, tuple[int, ...]]]:
+        return [
+            (srt_index, capcut_indices)
+            for srt_index, capcut_indices in self.mapping
+            if not self.srt_subtitles[srt_index].timing_valid
+        ]
+
+    @property
+    def invalid_duration_srt_count(self) -> int:
+        return sum(not subtitle.timing_valid for subtitle in self.srt_subtitles)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +90,16 @@ class ProjectPlan:
                 "matched_capcut_clips": sum(
                     len(capcut_indices) for _, capcut_indices in self.mapping
                 ),
+                "updatable": len(self.updatable_mapping),
+                "updatable_capcut_clips": sum(
+                    len(capcut_indices)
+                    for _, capcut_indices in self.updatable_mapping
+                ),
+                "invalid_duration_srt": self.invalid_duration_srt_count,
+                "matched_invalid_duration_capcut_clips": sum(
+                    len(capcut_indices)
+                    for _, capcut_indices in self.invalid_duration_mapping
+                ),
                 "split_groups": sum(
                     len(capcut_indices) > 1 for _, capcut_indices in self.mapping
                 ),
@@ -81,6 +112,7 @@ class ProjectPlan:
                     "split_count": len(capcut_indices),
                     "start": self.srt_subtitles[srt_index].start,
                     "end": self.srt_subtitles[srt_index].end,
+                    "timing_valid": self.srt_subtitles[srt_index].timing_valid,
                     "text": self.srt_subtitles[srt_index].text,
                 }
                 for srt_index, capcut_indices in self.mapping
@@ -155,7 +187,7 @@ def parse_timestamp(value: str) -> int:
     )
 
 
-def parse_srt(path: Path) -> list[Subtitle]:
+def parse_srt(path: Path, skip_invalid_durations: bool = False) -> list[Subtitle]:
     content = path.read_text(encoding="utf-8-sig")
     blocks = re.split(r"\r?\n\s*\r?\n", content.strip())
     subtitles: list[Subtitle] = []
@@ -169,12 +201,13 @@ def parse_srt(path: Path) -> list[Subtitle]:
             raise ValueError(f"{path.name}: invalid timing in block {block_number}")
         start = parse_timestamp(match.group("start"))
         end = parse_timestamp(match.group("end"))
-        if end <= start:
+        timing_valid = end > start
+        if not timing_valid and not skip_invalid_durations:
             raise ValueError(f"{path.name}: block {block_number} has invalid duration")
         text = "\n".join(lines[timing_index + 1 :]).strip()
         if not text:
             raise ValueError(f"{path.name}: block {block_number} has empty text")
-        subtitles.append(Subtitle(start, end, text))
+        subtitles.append(Subtitle(start, end, text, timing_valid))
     if not subtitles:
         raise ValueError(f"{path.name}: no subtitle entries found")
     return subtitles
@@ -297,9 +330,9 @@ def _match_subtitles(
             ambiguous_srt.append(srt_index)
             ambiguous_matches[srt_index] = tuple(candidates)
             continue
-        group = candidates[0]
-        mapping.append((srt_index, group))
-        next_capcut_index = group[-1] + 1
+        matched_group = candidates[0]
+        mapping.append((srt_index, matched_group))
+        next_capcut_index = matched_group[-1] + 1
 
     used_capcut = {
         capcut_index
@@ -336,6 +369,7 @@ def _build_plan(
     project_path: Path,
     allow_overlaps: bool,
     extend_project_duration: bool,
+    skip_invalid_durations: bool,
 ) -> ProjectPlan:
     draft_path = project_path / "draft_content.json"
     if not draft_path.is_file():
@@ -344,7 +378,7 @@ def _build_plan(
     if not isinstance(data, dict):
         raise ValueError("project JSON root is not an object")
 
-    srt_subtitles = parse_srt(srt_path)
+    srt_subtitles = parse_srt(srt_path, skip_invalid_durations)
     capcut_subtitles = load_capcut_subtitles(data)
     if not capcut_subtitles:
         raise ValueError("project has no subtitle clips on text tracks")
@@ -364,15 +398,31 @@ def _build_plan(
         )
 
     if unmatched_srt:
-        blockers.append(
-            "subtitle text did not match uniquely: "
+        warnings.append(
+            "SRT subtitles without a unique text match remain unchanged: "
             + ", ".join(f"SRT #{index + 1}" for index in unmatched_srt)
         )
     if ambiguous_srt:
-        blockers.append(
-            "multiple CapCut clip groups match: "
+        warnings.append(
+            "multiple CapCut clip groups match; ambiguous SRT subtitles remain unchanged: "
             + ", ".join(f"SRT #{index + 1}" for index in ambiguous_srt)
         )
+    mapping_by_srt = dict(mapping)
+    for srt_index, subtitle in enumerate(srt_subtitles):
+        if subtitle.timing_valid:
+            continue
+        matched = mapping_by_srt.get(srt_index)
+        if matched is None:
+            warnings.append(
+                f"SRT #{srt_index + 1} has invalid duration and no unique text "
+                "match; no CapCut clip timing can be changed"
+            )
+        else:
+            clip_numbers = ", ".join(str(index + 1) for index in matched)
+            warnings.append(
+                f"SRT #{srt_index + 1} has invalid duration; matched CapCut "
+                f"clip(s) #{clip_numbers} remain unchanged"
+            )
     if unmatched_capcut:
         extras = "; ".join(
             f"CapCut #{index + 1}: {capcut_subtitles[index].text}"
@@ -380,12 +430,17 @@ def _build_plan(
         )
         warnings.append("unmatched CapCut clips remain unchanged: " + extras)
 
-    for position in range(1, len(srt_subtitles)):
-        previous = srt_subtitles[position - 1]
-        current = srt_subtitles[position]
+    valid_subtitles = [
+        (index, subtitle)
+        for index, subtitle in enumerate(srt_subtitles)
+        if subtitle.timing_valid
+    ]
+    for position in range(1, len(valid_subtitles)):
+        previous_index, previous = valid_subtitles[position - 1]
+        current_index, current = valid_subtitles[position]
         if current.start < previous.end:
             warning = (
-                f"SRT #{position + 1} overlaps SRT #{position} by "
+                f"SRT #{current_index + 1} overlaps SRT #{previous_index + 1} by "
                 f"{format_time(previous.end - current.start)}"
             )
             warnings.append(warning)
@@ -393,11 +448,14 @@ def _build_plan(
                 blockers.append(warning + "; enable the overlap option to proceed")
         elif current.start > previous.end:
             warnings.append(
-                f"gap between SRT #{position} and #{position + 1}: "
+                f"gap between SRT #{previous_index + 1} and #{current_index + 1}: "
                 f"{format_time(current.start - previous.end)}"
             )
 
-    for srt_index, _capcut_indices in mapping:
+    valid_mapping = [
+        item for item in mapping if srt_subtitles[item[0]].timing_valid
+    ]
+    for srt_index, _ in valid_mapping:
         subtitle = srt_subtitles[srt_index]
         for extra_index in unmatched_capcut:
             extra = capcut_subtitles[extra_index]
@@ -413,14 +471,21 @@ def _build_plan(
                     blockers.append(warning + "; enable the overlap option to proceed")
 
     extend_duration_to = None
-    max_srt_end = max(item.end for item in srt_subtitles)
+    max_srt_end = max(
+        (subtitle.end for subtitle in srt_subtitles if subtitle.timing_valid),
+        default=None,
+    )
     try:
         project_duration = int(data["duration"])
     except (KeyError, TypeError, ValueError):
         project_duration = None
-    if project_duration is None:
+    if project_duration is None and max_srt_end is not None:
         blockers.append("could not verify project duration")
-    elif max_srt_end > project_duration:
+    elif (
+        project_duration is not None
+        and max_srt_end is not None
+        and max_srt_end > project_duration
+    ):
         warning = (
             f"last SRT subtitle ends at {format_time(max_srt_end)}, beyond project "
             f"duration {format_time(project_duration)}"
@@ -453,6 +518,7 @@ def create_preview(
     projects_directory: str | Path,
     allow_overlaps: bool = True,
     extend_project_duration: bool = True,
+    skip_invalid_durations: bool = False,
 ) -> Preview:
     srt_root = Path(srt_directory).expanduser().resolve()
     projects_root = Path(projects_directory).expanduser().resolve()
@@ -504,6 +570,7 @@ def create_preview(
                 project_path,
                 allow_overlaps,
                 extend_project_duration,
+                skip_invalid_durations,
             )
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
             issues.append(f"{project_path.name} -> {srt_path.name}: {error}")
@@ -567,11 +634,14 @@ def resolve_ambiguous_matches(
 
     for number in {number for number, _, _ in validated}:
         plan = preview.plans[number]
-        plan.blockers = [
-            blocker
-            for blocker in plan.blockers
-            if not blocker.startswith(
-                ("subtitle text did not match uniquely:", "multiple CapCut clip groups match:")
+        plan.warnings = [
+            warning
+            for warning in plan.warnings
+            if not warning.startswith(
+                (
+                    "SRT subtitles without a unique text match remain unchanged:",
+                    "multiple CapCut clip groups match; ambiguous SRT subtitles remain unchanged:",
+                )
             )
         ]
         matched_srt = {srt_index for srt_index, _ in plan.mapping}
@@ -579,17 +649,21 @@ def resolve_ambiguous_matches(
             index for index in range(len(plan.srt_subtitles)) if index not in matched_srt
         ]
         if unmatched_srt:
-            plan.blockers.append(
-                "subtitle text did not match uniquely: "
+            warning = (
+                "SRT subtitles without a unique text match remain unchanged: "
                 + ", ".join(f"SRT #{index + 1}" for index in unmatched_srt)
             )
+            if warning not in plan.warnings:
+                plan.warnings.append(warning)
         if plan.ambiguous_matches:
-            plan.blockers.append(
-                "multiple CapCut clip groups match: "
+            warning = (
+                "multiple CapCut clip groups match; ambiguous SRT subtitles remain unchanged: "
                 + ", ".join(
                     f"SRT #{index + 1}" for index in sorted(plan.ambiguous_matches)
                 )
             )
+            if warning not in plan.warnings:
+                plan.warnings.append(warning)
 
 
 def files_unchanged(preview: Preview) -> bool:
@@ -657,6 +731,8 @@ def apply_preview(preview: Preview, selected_numbers: list[str]) -> dict[str, li
             current_subtitles = load_capcut_subtitles(data)
             for srt_index, capcut_indices in plan.mapping:
                 subtitle = plan.srt_subtitles[srt_index]
+                if not subtitle.timing_valid:
+                    continue
                 group = [current_subtitles[index] for index in capcut_indices]
                 old_start = group[0].start
                 old_end = group[-1].end
@@ -714,9 +790,19 @@ def apply_preview(preview: Preview, selected_numbers: list[str]) -> dict[str, li
             updated.append({
                 "number": number,
                 "project_name": plan.project_path.name,
-                "updated_subtitles": len(plan.mapping),
+                "updated_subtitles": len(plan.updatable_mapping),
                 "updated_clips": sum(
-                    len(capcut_indices) for _, capcut_indices in plan.mapping
+                    len(capcut_indices)
+                    for _, capcut_indices in plan.updatable_mapping
+                ),
+                "skipped_invalid_duration_subtitles": plan.invalid_duration_srt_count,
+                "skipped_invalid_duration_unmatched_subtitles": (
+                    plan.invalid_duration_srt_count
+                    - len(plan.invalid_duration_mapping)
+                ),
+                "skipped_invalid_duration_clips": sum(
+                    len(capcut_indices)
+                    for _, capcut_indices in plan.invalid_duration_mapping
                 ),
                 "draft_path": str(plan.draft_path),
             })

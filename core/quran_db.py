@@ -150,7 +150,7 @@ def detect_surah_from_text(text: str) -> dict | None:
     best_match = None
     best_score = 0
 
-    for s_num, ar_name, en_name, ayahs, opening in SURAHS_DATA:
+    for s_num, _, _, _, opening in SURAHS_DATA:
         norm_opening = normalize_arabic(opening)
         # Check if the opening occurs in the text
         if norm_opening in norm_input:

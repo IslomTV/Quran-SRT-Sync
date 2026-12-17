@@ -72,8 +72,10 @@ const subtitlesList = document.getElementById('subtitlesList');
 const alignmentWarning = document.getElementById('alignmentWarning');
 const bulkAudioDir = document.getElementById('bulkAudioDir');
 const bulkSrtDir = document.getElementById('bulkSrtDir');
+const bulkWhisperModel = document.getElementById('bulkWhisperModel');
 const btnBulkScan = document.getElementById('btnBulkScan');
 const btnBulkStart = document.getElementById('btnBulkStart');
+const btnBulkStop = document.getElementById('btnBulkStop');
 const bulkStatus = document.getElementById('bulkStatus');
 const bulkProgress = document.getElementById('bulkProgress');
 const bulkProgressText = document.getElementById('bulkProgressText');
@@ -84,6 +86,8 @@ const bulkMatchesList = document.getElementById('bulkMatchesList');
 const bulkIssues = document.getElementById('bulkIssues');
 let bulkPairs = [];
 let bulkRows = [];
+let bulkStopRequested = false;
+let activeBulkProgressId = null;
 
 const sectionTabs = [...document.querySelectorAll('[role="tab"][aria-controls]')];
 const generatorTab = document.getElementById('generatorTab');
@@ -318,20 +322,63 @@ btnBulkStart.addEventListener('click', async () => {
 
   const audioDir = bulkAudioDir.value.trim();
   const srtDir = bulkSrtDir.value.trim();
+  const selectedBulkModel = bulkWhisperModel.value;
   setBulkButtonEnabled(btnBulkStart, false);
+  btnBulkStart.hidden = true;
+  btnBulkStop.hidden = false;
+  btnBulkStop.disabled = false;
   btnBulkScan.disabled = true;
   bulkAudioDir.disabled = true;
   bulkSrtDir.disabled = true;
+  bulkWhisperModel.disabled = true;
   bulkProgress.classList.remove('hidden');
   bulkProgressBar.style.width = '0%';
   bulkProgressCount.textContent = `0 / ${bulkPairs.length}`;
   let succeeded = 0;
+  let skipped = 0;
   let failed = 0;
+  let cancelled = false;
+  bulkStopRequested = false;
 
   for (let index = 0; index < bulkPairs.length; index += 1) {
+    if (bulkStopRequested) {
+      cancelled = true;
+      break;
+    }
+
     const pair = bulkPairs[index];
     bulkProgressText.textContent = `Processing ${pair.audio_filename} with ${pair.srt_filename}`;
     bulkRows[index].textContent = 'Synchronizing...';
+    const progressId = crypto.randomUUID();
+    activeBulkProgressId = progressId;
+    let keepPollingProgress = true;
+    const progressPoller = (async () => {
+      while (keepPollingProgress) {
+        try {
+          const progressResponse = await fetch(
+            `/api/bulk/progress/${encodeURIComponent(progressId)}`,
+            { cache: 'no-store' }
+          );
+          if (progressResponse.ok) {
+            const progress = await progressResponse.json();
+            const stageProgress = Math.min(progress.step / progress.total, 1);
+            const overallProgress = ((index + stageProgress) / bulkPairs.length) * 100;
+            bulkRows[index].textContent =
+              `${progress.message} (${Math.floor(stageProgress * 100)}%)`;
+            if (!bulkStopRequested) {
+              bulkProgressText.textContent =
+                `Processing ${pair.audio_filename} — ${progress.message}`;
+            }
+            bulkProgressBar.style.width = `${overallProgress}%`;
+            bulkProgressCount.textContent =
+              `${index} / ${bulkPairs.length} complete · ${Math.floor(stageProgress * 100)}% current`;
+          }
+        } catch (error) {
+          if (keepPollingProgress) console.warn('Bulk progress polling failed:', error);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    })();
     try {
       const response = await fetch('/api/bulk/synchronize', {
         method: 'POST',
@@ -341,9 +388,10 @@ btnBulkStart.addEventListener('click', async () => {
           srt_dir: srtDir,
           audio_filename: pair.audio_filename,
           srt_filename: pair.srt_filename,
+          progress_id: progressId,
           mode: state.mode,
           words_per_sub: parseInt(wordsPerSub.value) || 1,
-          whisper_model: whisperModel.value,
+          whisper_model: selectedBulkModel,
           global_offset_ms: parseFloat(globalOffset.value),
           start_padding_ms: parseFloat(startPad.value),
           end_padding_ms: parseFloat(endPad.value),
@@ -354,6 +402,26 @@ btnBulkStart.addEventListener('click', async () => {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Synchronization failed.');
+
+      if (data.status === 'cancelled') {
+        cancelled = true;
+        bulkRows[index].textContent = 'Cancelled; no output was saved for this file.';
+        bulkRows[index].classList.remove('text-slate-400');
+        bulkRows[index].classList.add('text-amber-300');
+        break;
+      }
+
+      if (data.status === 'skipped') {
+        skipped += 1;
+        bulkRows[index].textContent = `Skipped: output already exists at ${data.output_path}`;
+        bulkRows[index].classList.remove('text-slate-400');
+        bulkRows[index].classList.add('text-slate-300');
+        const completed = index + 1;
+        const percent = Math.round((completed / bulkPairs.length) * 100);
+        bulkProgressBar.style.width = `${percent}%`;
+        bulkProgressCount.textContent = `${completed} / ${bulkPairs.length}`;
+        continue;
+      }
 
       succeeded += 1;
       bulkRows[index].textContent = data.stats.alignment_warning
@@ -366,6 +434,10 @@ btnBulkStart.addEventListener('click', async () => {
       bulkRows[index].textContent = `Failed: ${error.message}`;
       bulkRows[index].classList.remove('text-slate-400');
       bulkRows[index].classList.add('text-red-400');
+    } finally {
+      keepPollingProgress = false;
+      await progressPoller;
+      activeBulkProgressId = null;
     }
 
     const completed = index + 1;
@@ -374,11 +446,40 @@ btnBulkStart.addEventListener('click', async () => {
     bulkProgressCount.textContent = `${completed} / ${bulkPairs.length}`;
   }
 
-  bulkProgressText.textContent = `Finished: ${succeeded} succeeded, ${failed} failed.`;
-  bulkStatus.textContent = `Bulk synchronization complete. Check each result and review any low-confidence warnings.`;
+  bulkProgressText.textContent = cancelled
+    ? `Stopped: ${succeeded} succeeded, ${skipped} skipped, ${failed} failed.`
+    : `Finished: ${succeeded} succeeded, ${skipped} skipped, ${failed} failed.`;
+  bulkStatus.textContent = cancelled
+    ? 'Bulk synchronization stopped. Completed files were kept; the current file was not saved if it was cancelled.'
+    : 'Bulk synchronization complete. Check each result and review any low-confidence warnings.';
+  btnBulkStop.hidden = true;
+  btnBulkStop.disabled = true;
+  btnBulkStart.hidden = false;
+  bulkStopRequested = false;
   btnBulkScan.disabled = false;
   bulkAudioDir.disabled = false;
   bulkSrtDir.disabled = false;
+  bulkWhisperModel.disabled = false;
+});
+
+btnBulkStop.addEventListener('click', async () => {
+  if (!activeBulkProgressId || bulkStopRequested) return;
+
+  bulkStopRequested = true;
+  btnBulkStop.disabled = true;
+  bulkProgressText.textContent = 'Stop requested; waiting for the current alignment step to finish...';
+  try {
+    const response = await fetch(
+      `/api/bulk/cancel/${encodeURIComponent(activeBulkProgressId)}`,
+      { method: 'POST' }
+    );
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Could not stop bulk synchronization.');
+  } catch (error) {
+    bulkStopRequested = false;
+    btnBulkStop.disabled = false;
+    bulkStatus.textContent = `Stop request failed: ${error.message}`;
+  }
 });
 
 [bulkAudioDir, bulkSrtDir].forEach((input) => {
@@ -400,6 +501,9 @@ btnBulkStart.addEventListener('click', async () => {
 
 const capcutProjectsDir = document.getElementById('capcutProjectsDir');
 const capcutSrtDir = document.getElementById('capcutSrtDir');
+const capcutAudioDir = document.getElementById('capcutAudioDir');
+const capcutAudioRemoveOld = document.getElementById('capcutAudioRemoveOld');
+const capcutSkipInvalidDurations = document.getElementById('capcutSkipInvalidDurations');
 const btnCapcutPreview = document.getElementById('btnCapcutPreview');
 const btnCapcutApply = document.getElementById('btnCapcutApply');
 const capcutStatus = document.getElementById('capcutStatus');
@@ -407,9 +511,20 @@ const capcutSummary = document.getElementById('capcutSummary');
 const capcutIssues = document.getElementById('capcutIssues');
 const capcutProjectsPanel = document.getElementById('capcutProjectsPanel');
 const capcutProjectsList = document.getElementById('capcutProjectsList');
-const capcutInputs = [capcutProjectsDir, capcutSrtDir];
+const btnCapcutAudioPreview = document.getElementById('btnCapcutAudioPreview');
+const btnCapcutAudioApply = document.getElementById('btnCapcutAudioApply');
+const capcutAudioStatus = document.getElementById('capcutAudioStatus');
+const capcutAudioProgress = document.getElementById('capcutAudioProgress');
+const capcutAudioProgressMessage = document.getElementById('capcutAudioProgressMessage');
+const capcutAudioSummary = document.getElementById('capcutAudioSummary');
+const capcutAudioIssues = document.getElementById('capcutAudioIssues');
+const capcutAudioProjectsPanel = document.getElementById('capcutAudioProjectsPanel');
+const capcutAudioProjectsList = document.getElementById('capcutAudioProjectsList');
+const capcutInputs = [capcutProjectsDir, capcutSrtDir, capcutSkipInvalidDurations];
 let capcutPreview = null;
 let capcutBusy = false;
+let capcutAudioPreview = null;
+let capcutAudioBusy = false;
 
 function setCapcutApplyEnabled(enabled) {
   btnCapcutApply.disabled = !enabled;
@@ -634,19 +749,26 @@ function renderCapcutPreview(data) {
 
 function updateCapcutApplyButton() {
   const selected = capcutProjectsList.querySelectorAll('.capcut-project-select:checked:not(:disabled)');
-  setCapcutApplyEnabled(Boolean(capcutPreview && selected.length && !capcutBusy));
+  setCapcutApplyEnabled(Boolean(
+    capcutPreview && selected.length && !capcutBusy && !capcutAudioBusy
+  ));
 }
 
 function setCapcutBusy(busy) {
   capcutBusy = busy;
-  btnCapcutPreview.disabled = busy;
+  btnCapcutPreview.disabled = busy || capcutAudioBusy;
   capcutInputs.forEach((input) => {
-    input.disabled = busy;
+    input.disabled = busy || capcutAudioBusy;
   });
+  btnCapcutAudioPreview.disabled = busy || capcutAudioBusy;
+  capcutAudioDir.disabled = busy || capcutAudioBusy;
+  capcutAudioRemoveOld.disabled = busy || capcutAudioBusy;
   capcutProjectsList.querySelectorAll('.capcut-project-select').forEach((checkbox) => {
     const project = capcutPreview?.projects.find((item) => item.number === checkbox.value);
     checkbox.disabled = busy || !project?.eligible;
   });
+  updateCapcutApplyButton();
+  updateCapcutAudioApplyButton();
 }
 
 async function postCapcutJson(url, payload) {
@@ -679,7 +801,8 @@ btnCapcutPreview.addEventListener('click', async () => {
       projects_dir: projectsDir,
       srt_dir: srtDir,
       allow_overlaps: true,
-      extend_project_duration: true
+      extend_project_duration: true,
+      skip_invalid_durations: capcutSkipInvalidDurations.checked
     });
     renderCapcutPreview(data);
   } catch (error) {
@@ -701,10 +824,22 @@ btnCapcutApply.addEventListener('click', async () => {
   }
   const clipCount = selected.reduce((total, checkbox) => {
     const project = capcutPreview.projects.find((item) => item.number === checkbox.value);
-    return total + (project?.subtitle_counts.matched_capcut_clips || 0);
+    return total + (project?.subtitle_counts.updatable_capcut_clips || 0);
+  }, 0);
+  const skippedSrtCount = selected.reduce((total, checkbox) => {
+    const project = capcutPreview.projects.find((item) => item.number === checkbox.value);
+    return total + (project?.subtitle_counts.invalid_duration_srt || 0);
+  }, 0);
+  const skippedClipCount = selected.reduce((total, checkbox) => {
+    const project = capcutPreview.projects.find((item) => item.number === checkbox.value);
+    return total + (project?.subtitle_counts.matched_invalid_duration_capcut_clips || 0);
   }, 0);
   const confirmed = window.confirm(
     `Apply SRT timing to ${clipCount} CapCut clip(s) across ${numbers.length} project(s)?\n\n` +
+    (skippedSrtCount
+      ? `Timing for ${skippedSrtCount} invalid-duration SRT subtitle(s) will be skipped. ` +
+        `${skippedClipCount} text-matched CapCut clip(s) will remain unchanged.\n\n`
+      : '') +
     'This directly updates each selected draft_content.json without creating a backup. ' +
     'Unmatched CapCut subtitle clips remain unchanged. Review all overlap and duration warnings before continuing.'
   );
@@ -718,11 +853,21 @@ btnCapcutApply.addEventListener('click', async () => {
       preview_id: capcutPreview.preview_id,
       selected_numbers: numbers
     });
-    const completed = result.updated.map((item) =>
-      `${item.project_name}: updated ${item.updated_clips} CapCut clip(s) for ${item.updated_subtitles} SRT subtitle(s); no backup created`
-    );
+    const completed = result.updated.map((item) => {
+      const skipped = item.skipped_invalid_duration_subtitles || 0;
+      const skippedClips = item.skipped_invalid_duration_clips || 0;
+      const unmatchedSkipped = item.skipped_invalid_duration_unmatched_subtitles || 0;
+      const skippedMessage = skipped
+        ? `; skipped timing for ${skipped} invalid-duration SRT subtitle(s), leaving ${skippedClips} matched CapCut clip(s) unchanged${unmatchedSkipped ? `; ${unmatchedSkipped} invalid-duration subtitle(s) had no unique text match` : ''}`
+        : '';
+      return `${item.project_name}: updated ${item.updated_clips} CapCut clip(s) for ${item.updated_subtitles} SRT subtitle(s)${skippedMessage}; no backup created`;
+    });
     const failures = (result.errors || []).map((item) =>
       `${item.project_name}: update failed — ${item.message}`
+    );
+    const appliedSkips = result.updated.reduce(
+      (total, item) => total + (item.skipped_invalid_duration_subtitles || 0),
+      0
     );
     capcutPreview = null;
     capcutProjectsList.querySelectorAll('.capcut-project-select').forEach((checkbox) => {
@@ -730,6 +875,8 @@ btnCapcutApply.addEventListener('click', async () => {
     });
     capcutStatus.textContent = failures.length
       ? `Update partially complete: ${result.updated.length} project(s) updated; ${failures.length} failed. Run a new preview before retrying.`
+      : appliedSkips
+        ? `Update partially complete: ${result.updated.length} project(s) updated; timing skipped for ${appliedSkips} invalid-duration SRT subtitle(s). Matched CapCut clips were left unchanged.`
       : `Update complete: ${result.updated.length} project(s) updated. Run a new preview before any further update.`;
     capcutIssues.replaceChildren();
     [...completed, ...failures].forEach((line) => {
@@ -748,9 +895,282 @@ btnCapcutApply.addEventListener('click', async () => {
   }
 });
 
+function setCapcutAudioApplyEnabled(enabled) {
+  btnCapcutAudioApply.disabled = !enabled;
+  btnCapcutAudioApply.classList.toggle('bg-brand-600', enabled);
+  btnCapcutAudioApply.classList.toggle('hover:bg-brand-500', enabled);
+  btnCapcutAudioApply.classList.toggle('text-white', enabled);
+  btnCapcutAudioApply.classList.toggle('shadow-lg', enabled);
+  btnCapcutAudioApply.classList.toggle('bg-slate-800', !enabled);
+  btnCapcutAudioApply.classList.toggle('text-slate-500', !enabled);
+  btnCapcutAudioApply.classList.toggle('cursor-not-allowed', !enabled);
+}
+
+function clearCapcutAudioPreview(message = 'Settings changed. Preview again before applying.') {
+  capcutAudioPreview = null;
+  setCapcutAudioApplyEnabled(false);
+  capcutAudioSummary.classList.add('hidden');
+  capcutAudioIssues.classList.add('hidden');
+  capcutAudioProjectsPanel.classList.add('hidden');
+  capcutAudioProjectsList.replaceChildren();
+  if (!capcutAudioBusy) capcutAudioStatus.textContent = message;
+}
+
+function setCapcutAudioBusy(busy, progressMessage = '') {
+  capcutAudioBusy = busy;
+  capcutAudioProgress.classList.toggle('hidden', !busy);
+  if (busy && progressMessage) {
+    capcutAudioProgressMessage.textContent = progressMessage;
+    capcutAudioStatus.textContent = progressMessage;
+  }
+  btnCapcutAudioPreview.disabled = busy || capcutBusy;
+  btnCapcutPreview.disabled = busy || capcutBusy;
+  capcutInputs.forEach((input) => {
+    input.disabled = busy || capcutBusy;
+  });
+  capcutAudioDir.disabled = busy || capcutBusy;
+  capcutAudioRemoveOld.disabled = busy || capcutBusy;
+  capcutAudioProjectsList.querySelectorAll('.capcut-audio-project-select').forEach((checkbox) => {
+    const project = capcutAudioPreview?.projects.find((item) => item.number === checkbox.value);
+    checkbox.disabled = busy || !project?.eligible;
+  });
+  updateCapcutApplyButton();
+  updateCapcutAudioApplyButton();
+}
+
+function renderCapcutAudioPreview(data) {
+  capcutAudioPreview = data;
+  const summaryItems = [
+    ['Project pairs', data.summary.pairs],
+    ['Eligible', data.summary.eligible],
+    ['Blocked', data.summary.blocked],
+    ['Folder issues', data.summary.issues]
+  ];
+  capcutAudioSummary.replaceChildren();
+  summaryItems.forEach(([label, value]) => {
+    const card = document.createElement('div');
+    card.className = 'rounded-lg border border-slate-800 bg-slate-800/50 px-3 py-2';
+    const number = document.createElement('div');
+    number.className = 'text-lg font-semibold text-white';
+    number.textContent = String(value);
+    const caption = document.createElement('div');
+    caption.className = 'text-[10px] uppercase tracking-wider text-slate-400';
+    caption.textContent = label;
+    card.append(number, caption);
+    capcutAudioSummary.appendChild(card);
+  });
+  capcutAudioSummary.classList.remove('hidden');
+
+  capcutAudioIssues.replaceChildren();
+  (data.issues || []).forEach((issue) => {
+    const item = document.createElement('p');
+    item.className = 'mb-1 last:mb-0';
+    item.textContent = issue;
+    capcutAudioIssues.appendChild(item);
+  });
+  capcutAudioIssues.classList.toggle('hidden', !(data.issues || []).length);
+
+  capcutAudioProjectsList.replaceChildren();
+  data.projects.forEach((project) => {
+    const row = document.createElement('tr');
+    row.className = project.eligible ? 'bg-emerald-500/[0.03]' : 'bg-amber-500/[0.025]';
+
+    const selectCell = document.createElement('td');
+    selectCell.className = 'px-3 py-3 align-top';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'capcut-audio-project-select accent-brand-500';
+    checkbox.value = project.number;
+    checkbox.checked = project.eligible;
+    checkbox.disabled = !project.eligible;
+    checkbox.setAttribute('aria-label', `Select audio update for ${project.project_name}`);
+    checkbox.addEventListener('change', updateCapcutAudioApplyButton);
+    selectCell.appendChild(checkbox);
+
+    const projectCell = document.createElement('td');
+    projectCell.className = 'px-3 py-3 align-top';
+    const projectName = document.createElement('div');
+    projectName.className = 'font-medium text-slate-100';
+    projectName.textContent = project.project_name;
+    const audioName = document.createElement('div');
+    audioName.className = 'mt-1 font-mono text-slate-300';
+    audioName.textContent = project.audio_filename;
+    const audioPath = document.createElement('div');
+    audioPath.className = 'mt-1 break-all font-mono text-[10px] text-slate-500';
+    audioPath.textContent = project.audio_path;
+    projectCell.append(projectName, audioName, audioPath);
+
+    const timingCell = document.createElement('td');
+    timingCell.className = 'px-3 py-3 align-top text-slate-300';
+    timingCell.textContent =
+      `MP3 ${formatCapcutTime(project.audio_duration_us)} · ` +
+      `audio end ${formatCapcutTime(project.audio_end_us)} · ` +
+      `background ${formatCapcutTime(project.background_end_us)} → ` +
+      formatCapcutTime(project.audio_end_us);
+
+    const detailsCell = document.createElement('td');
+    detailsCell.className = 'px-3 py-3 align-top';
+    const status = document.createElement('span');
+    status.className = project.eligible
+      ? 'font-semibold text-emerald-400'
+      : 'font-semibold text-amber-300';
+    status.textContent = project.eligible ? 'Ready' : 'Blocked';
+    detailsCell.appendChild(status);
+    const details = document.createElement('ul');
+    details.className = 'mt-2 space-y-1 text-slate-400';
+    if (project.cleanup_old_local_audio) {
+      const cleanup = document.createElement('li');
+      cleanup.className = 'text-amber-200';
+      const cleanupFiles = project.cleanup_audio_files || [];
+      cleanup.textContent =
+        `Will remove up to ${cleanupFiles.length} other project-local MP3 file(s) ` +
+        `after checking project references${cleanupFiles.length ? `: ${cleanupFiles.join(', ')}` : ''}`;
+      details.appendChild(cleanup);
+    }
+    [...(project.warnings || []), ...(project.blockers || [])].forEach((message) => {
+      const item = document.createElement('li');
+      item.className = (project.blockers || []).includes(message)
+        ? 'text-rose-300'
+        : 'text-amber-200';
+      item.textContent = message;
+      details.appendChild(item);
+    });
+    if (details.childElementCount) detailsCell.appendChild(details);
+
+    row.append(selectCell, projectCell, timingCell, detailsCell);
+    capcutAudioProjectsList.appendChild(row);
+  });
+  capcutAudioProjectsPanel.classList.toggle('hidden', data.projects.length === 0);
+  capcutAudioStatus.textContent = data.summary.eligible
+    ? `Audio preview complete. ${data.summary.eligible} project(s) are eligible; review the linked MP3 and background timing.`
+    : 'Audio preview complete. No projects are eligible.';
+  updateCapcutAudioApplyButton();
+}
+
+function updateCapcutAudioApplyButton() {
+  const selected = capcutAudioProjectsList.querySelectorAll(
+    '.capcut-audio-project-select:checked:not(:disabled)'
+  );
+  setCapcutAudioApplyEnabled(
+    Boolean(capcutAudioPreview && selected.length && !capcutAudioBusy && !capcutBusy)
+  );
+}
+
+btnCapcutAudioPreview.addEventListener('click', async () => {
+  const projectsDir = capcutProjectsDir.value.trim();
+  const audioDir = capcutAudioDir.value.trim();
+  if (!projectsDir || !audioDir) {
+    capcutAudioStatus.textContent = 'Enter both the CapCut projects folder and MP3 folder.';
+    return;
+  }
+  capcutAudioPreview = null;
+  setCapcutAudioBusy(
+    true,
+    'Scanning projects, probing MP3 durations, and checking background clips...'
+  );
+  setCapcutAudioApplyEnabled(false);
+  capcutAudioProjectsPanel.classList.add('hidden');
+  capcutAudioSummary.classList.add('hidden');
+  capcutAudioIssues.classList.add('hidden');
+  try {
+    const data = await postCapcutJson('/api/capcut/audio/preview', {
+      projects_dir: projectsDir,
+      audio_dir: audioDir,
+      remove_old_local_audio: capcutAudioRemoveOld.checked
+    });
+    renderCapcutAudioPreview(data);
+  } catch (error) {
+    clearCapcutAudioPreview(`Audio preview failed: ${error.message}`);
+    capcutAudioStatus.textContent = `Audio preview failed: ${error.message}`;
+  } finally {
+    setCapcutAudioBusy(false);
+    updateCapcutAudioApplyButton();
+  }
+});
+
+btnCapcutAudioApply.addEventListener('click', async () => {
+  if (!capcutAudioPreview) return;
+  const selected = [
+    ...capcutAudioProjectsList.querySelectorAll(
+      '.capcut-audio-project-select:checked:not(:disabled)'
+    )
+  ];
+  const numbers = selected.map((checkbox) => checkbox.value);
+  if (!numbers.length) {
+    capcutAudioStatus.textContent = 'Select at least one eligible project.';
+    return;
+  }
+  const mp3Count = selected.length;
+  const backgroundCount = selected.reduce((total, checkbox) => {
+    const project = capcutAudioPreview.projects.find((item) => item.number === checkbox.value);
+    return total + (project?.background_segments || 0);
+  }, 0);
+  const cleanupCount = selected.reduce((total, checkbox) => {
+    const project = capcutAudioPreview.projects.find((item) => item.number === checkbox.value);
+    return total + (project?.cleanup_audio_files?.length || 0);
+  }, 0);
+  const confirmed = window.confirm(
+    `Link ${mp3Count} external MP3 file(s) and align ${backgroundCount} background clip(s)?\n\n` +
+    (cleanupCount
+      ? `Up to ${cleanupCount} other project-local MP3 file(s) will be removed after successful updates if no project JSON references them.\n\n`
+      : '') +
+    'Duplicate MP3 clips/materials will be replaced with one full-length clip; missing MP3 clips will be inserted. ' +
+    'This directly updates the active draft, timeline drafts, and audio metadata without creating a backup. ' +
+    'MP3 files are not copied. Subtitle text and timings are preserved. Close CapCut before continuing.'
+  );
+  if (!confirmed) return;
+
+  setCapcutAudioBusy(true, 'Applying MP3 links and matching background timing...');
+  setCapcutAudioApplyEnabled(false);
+  try {
+    const result = await postCapcutJson('/api/capcut/audio/apply', {
+      preview_id: capcutAudioPreview.preview_id,
+      selected_numbers: numbers
+    });
+    const completed = result.updated.map((item) => {
+      const removed = item.removed_local_mp3_count
+        ? `; removed ${item.removed_local_mp3_count} unreferenced project-local MP3 file(s)`
+        : item.cleanup_message
+          ? `; ${item.cleanup_message}`
+          : '';
+      return `${item.project_name}: linked ${item.audio_filename}, matched ${item.updated_background_segments} background clip(s) to the full audio range${removed}; no backup created`;
+    });
+    const failures = (result.errors || []).map((item) =>
+      `${item.project_name}: update failed — ${item.message}`
+    );
+    capcutAudioPreview = null;
+    capcutAudioProjectsList.querySelectorAll('.capcut-audio-project-select').forEach((checkbox) => {
+      checkbox.disabled = true;
+    });
+    capcutAudioStatus.textContent = failures.length
+      ? `Audio update partially complete: ${result.updated.length} project(s) updated; ${failures.length} failed. Run a new preview before retrying.`
+      : `Audio update complete: ${result.updated.length} project(s) updated. Run a new preview before another update.`;
+    capcutAudioIssues.replaceChildren();
+    [...completed, ...failures].forEach((line) => {
+      const item = document.createElement('p');
+      item.className = 'mb-1 last:mb-0';
+      item.textContent = line;
+      capcutAudioIssues.appendChild(item);
+    });
+    capcutAudioIssues.classList.toggle('hidden', completed.length + failures.length === 0);
+  } catch (error) {
+    clearCapcutAudioPreview(`Audio apply failed: ${error.message}`);
+    capcutAudioStatus.textContent = `Audio apply failed: ${error.message} Run Preview again before retrying.`;
+  } finally {
+    setCapcutAudioBusy(false);
+    setCapcutAudioApplyEnabled(false);
+  }
+});
+
 [capcutProjectsDir, capcutSrtDir].forEach((input) => {
   input.addEventListener('input', () => clearCapcutPreview());
 });
+
+[capcutProjectsDir, capcutAudioDir].forEach((input) => {
+  input.addEventListener('input', () => clearCapcutAudioPreview());
+});
+capcutAudioRemoveOld.addEventListener('change', () => clearCapcutAudioPreview());
+capcutSkipInvalidDurations.addEventListener('change', () => clearCapcutPreview());
 
 // =========================================================================
 // Quran SRT Generator
@@ -978,6 +1398,7 @@ const downloaderRemovePersonalTags = document.getElementById('downloaderRemovePe
 const btnLoadDownloaderOptions = document.getElementById('btnLoadDownloaderOptions');
 const downloaderOptionsStatus = document.getElementById('downloaderOptionsStatus');
 const btnStartDownloader = document.getElementById('btnStartDownloader');
+const downloaderStartLabel = document.getElementById('downloaderStartLabel');
 const downloaderStatus = document.getElementById('downloaderStatus');
 const downloaderProgressPanel = document.getElementById('downloaderProgressPanel');
 const downloaderProgressText = document.getElementById('downloaderProgressText');
@@ -997,7 +1418,7 @@ function updateDownloaderAction() {
   downloaderAutoMetadata.closest('label').classList.toggle('hidden', !isDownload);
   downloaderRemoveComments.closest('label').classList.toggle('hidden', isDownload);
   downloaderRemovePersonalTags.closest('label').classList.toggle('hidden', isDownload);
-  btnStartDownloader.textContent = isDownload ? 'Start Download' : 'Update Metadata';
+  downloaderStartLabel.textContent = isDownload ? 'Download' : 'Update tags';
 }
 
 function setDownloaderBusy(busy) {

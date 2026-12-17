@@ -55,12 +55,17 @@ class TestBulkApi(unittest.TestCase):
         self.assertIn('role="tabpanel" aria-labelledby="capcutTab" hidden', page)
         self.assertIn('role="tabpanel" aria-labelledby="generatorTab" hidden', page)
         self.assertIn('role="tabpanel" aria-labelledby="downloaderTab" hidden', page)
-        self.assertIn('/static/app.js?v=quran-save-root-20261102', page)
+        self.assertIn('/static/app.js?v=capcut-audio-progress-20261208', page)
+        self.assertIn('id="bulkWhisperModel"', page)
+        self.assertIn('id="btnBulkStop"', page)
         self.assertIn('id="downloaderOutputRoot"', page)
         self.assertIn('value="C:\\QuroniKarim"', page)
         self.assertIn('<div id="singleSyncWorkflow" hidden class="space-y-4">', page)
         app_script = (Path(app.STATIC_DIR) / "app.js").read_text(encoding="utf-8")
         self.assertIn("singleSyncWorkflow.hidden = sectionTabs[index].id !== 'bulkTab';", app_script)
+        self.assertIn("const selectedBulkModel = bulkWhisperModel.value;", app_script)
+        self.assertIn("whisper_model: selectedBulkModel", app_script)
+        self.assertIn("`/api/bulk/cancel/${encodeURIComponent(activeBulkProgressId)}`", app_script)
         self.assertIn("generatorTranslation.value = String(data.default_translation_id);", app_script)
         self.assertIn("output_root: outputRoot", app_script)
         self.assertNotIn('id="bulkDetails"', page)
@@ -147,6 +152,91 @@ class TestBulkApi(unittest.TestCase):
                 "repetition_mode": "duplicate"
             }
         )
+
+    def test_pair_sync_reports_live_progress_to_polling_endpoint(self):
+        entries = read_srt_file(str(self.srt_path))
+        progress_id = "test-progress-id"
+        aligner = Mock()
+        aligner_factory = Mock(return_value=aligner)
+
+        def synchronize_with_progress(**kwargs):
+            aligner_factory.call_args.kwargs["progress_callback"](
+                3.5, 6, "Whisper small: transcribing audio chunk 2 of 4..."
+            )
+            self.assertEqual(
+                app.get_bulk_sync_progress(progress_id),
+                {
+                    "step": 3.5,
+                    "total": 6,
+                    "message": "Whisper small: transcribing audio chunk 2 of 4..."
+                }
+            )
+            return {"synced_entries": entries, "stats": {}}
+
+        aligner.synchronize.side_effect = synchronize_with_progress
+        request = app.BulkPairSyncRequest(
+            audio_dir=str(self.audio_dir),
+            srt_dir=str(self.srt_dir),
+            audio_filename="080.mp3",
+            srt_filename="80_arabic.srt",
+            progress_id=progress_id
+        )
+
+        with patch("app.QuranAligner", aligner_factory):
+            result = app.synchronize_bulk_pair(request)
+
+        self.assertEqual(result["status"], "success")
+        self.assertNotIn(progress_id, app.BULK_PROGRESS)
+
+    def test_pair_sync_can_be_cancelled_without_writing_output(self):
+        entries = read_srt_file(str(self.srt_path))
+        progress_id = "test-cancel-progress-id"
+        aligner = Mock()
+        aligner_factory = Mock(return_value=aligner)
+
+        def synchronize_with_cancel(**kwargs):
+            app.cancel_bulk_sync(progress_id)
+            aligner_factory.call_args.kwargs["progress_callback"](
+                3, 6, "Transcribing audio..."
+            )
+            return {"synced_entries": entries, "stats": {}}
+
+        aligner.synchronize.side_effect = synchronize_with_cancel
+        request = app.BulkPairSyncRequest(
+            audio_dir=str(self.audio_dir),
+            srt_dir=str(self.srt_dir),
+            audio_filename="080.mp3",
+            srt_filename="80_arabic.srt",
+            progress_id=progress_id
+        )
+
+        with patch("app.QuranAligner", aligner_factory):
+            result = app.synchronize_bulk_pair(request)
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertFalse((self.audio_dir / "srt" / "80_arabic.srt").exists())
+        self.assertNotIn(progress_id, app.BULK_PROGRESS)
+        self.assertNotIn(progress_id, app.BULK_CANCELLATIONS)
+
+    def test_pair_sync_skips_when_output_srt_already_exists(self):
+        output_dir = self.audio_dir / "srt"
+        output_dir.mkdir()
+        output_path = output_dir / "80_arabic.srt"
+        output_path.write_text("keep existing output", encoding="utf-8")
+        request = app.BulkPairSyncRequest(
+            audio_dir=str(self.audio_dir),
+            srt_dir=str(self.srt_dir),
+            audio_filename="080.mp3",
+            srt_filename="80_arabic.srt"
+        )
+
+        with patch("app.QuranAligner") as aligner:
+            result = app.synchronize_bulk_pair(request)
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["output_path"], str(output_path))
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "keep existing output")
+        aligner.assert_not_called()
 
 
 if __name__ == "__main__":
