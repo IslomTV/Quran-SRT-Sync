@@ -14,6 +14,8 @@ from typing import Any
 
 
 GENERATOR_SCRIPT = Path(r"C:\GitHub\quran-subtitle-generator\quran_srt_generator.py")
+ROWWAD_TRANSLATION_ID = 868
+ROWWAD_TRANSLATION_NAME = "Uzbek Translation - Rowwad Translation Center"
 _SURAH_STARTED = re.compile(r"Processing Surah\s+(\d+)")
 _SURAH_FAILED = re.compile(r"Surah\s+(\d+)\s+failed:\s*(.*)")
 
@@ -67,6 +69,19 @@ class QuranGenerator:
             for item in translation_data.get("translations", [])
             if isinstance(item, dict) and item.get("id") is not None and item.get("name")
         ]
+        if not any(
+            str(item["id"]) == str(ROWWAD_TRANSLATION_ID) for item in translations
+        ):
+            translations.append(
+                {
+                    "id": ROWWAD_TRANSLATION_ID,
+                    "name": ROWWAD_TRANSLATION_NAME,
+                    "language": "Uzbek",
+                }
+            )
+        translations.sort(
+            key=lambda translation: translation["language"].strip().casefold() != "uzbek"
+        )
         default_translation = str(module.DEFAULT_TRANSLATOR_QUERY).strip()
         default_translation_match = next(
             (
@@ -185,7 +200,15 @@ class QuranGenerator:
             if not self._job or self._job["job_id"] != job_id:
                 return
             self._job["status"] = "running"
-        command = [sys.executable, "-u", str(self.script_path)]
+        if arguments["translation_id"] == ROWWAD_TRANSLATION_ID:
+            command = [
+                sys.executable,
+                "-u",
+                str(Path(__file__).with_name("quran_generator_runner.py")),
+                str(self.script_path),
+            ]
+        else:
+            command = [sys.executable, "-u", str(self.script_path)]
         if arguments["all_surahs"]:
             command.append("--all")
         else:

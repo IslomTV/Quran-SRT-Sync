@@ -41,7 +41,7 @@ In the CapCut panel, preview numbered MP3/project matches and apply audio and ba
 
 ### Generate SRTs
 
-Select one surah or all 114, a reciter, and a translation. The app runs the configured Quran subtitle-generator script in the background and shows progress and errors. Options include downloading audio, cleaning translation text, and adding ayah numbers.
+Select one surah or all 114, a reciter, and a translation. The app runs the configured Quran subtitle-generator script in the background and shows progress and errors. Options include downloading audio, cleaning translation text, and adding ayah numbers. The Uzbek Rowwad Translation Center translation (Quran.com ID 868) is also available; its verse text is retrieved from Quran.com because it is not yet included in the translations API catalog.
 
 The script uses its configured output folder. Existing SRT/CSV files may be overwritten; existing audio files are skipped.
 
@@ -54,7 +54,7 @@ Download all 114 surahs for a selected QuranicAudio reciter into a reciter folde
 Use Python 3.10 or newer. Install the app dependencies:
 
 ```bash
-python -m pip install torch soundfile scipy numpy openai-whisper fastapi "uvicorn>=0.36" python-multipart requests
+python -m pip install torch soundfile scipy numpy openai-whisper fastapi "uvicorn>=0.36" python-multipart requests mutagen
 ```
 
 Whisper requires FFmpeg on `PATH`. The CapCut Audio + Background workflow also requires `ffprobe` (included with FFmpeg).
@@ -71,7 +71,7 @@ Or double-click `run_app.bat`. Open <http://127.0.0.1:8000>. Folder paths are on
 
 The SRT generator and downloader are separate scripts and are not included in this repository:
 
-- Generator default: `C:\GitHub\quran-subtitle-generator\quran_srt_generator.py`. Change `GENERATOR_SCRIPT` in `core/quran_generator.py` if it is elsewhere. The generator's Python dependencies must be installed.
+- Generator default: `C:\GitHub\quran-subtitle-generator\quran_srt_generator.py`. Change `GENERATOR_SCRIPT` in `core/quran_generator.py` if it is elsewhere. Its `requests` and `mutagen` dependencies must be installed in the same Python environment used to run this app.
 - Downloader default: `C:\GitHub\quran-subtitle-generator\Telegram\quran_downloader.py`. Override it with `QURAN_DOWNLOADER_SCRIPT`. The script needs `requests`, `tqdm`, `mutagen`, and its `quran.png` cover image.
 
 ## Command line

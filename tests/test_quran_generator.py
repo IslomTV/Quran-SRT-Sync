@@ -28,7 +28,11 @@ class TestQuranGenerator(unittest.TestCase):
             request_json=lambda url: {
                 "recitations": [{"id": 7, "reciter_name": "Mishari", "style": "Murattal"}]
             } if url == "reciters" else {
-                "translations": [{"id": 20, "name": "Default Translator", "language_name": "Uzbek"}]
+                "translations": [
+                    {"id": 20, "name": "Default Translator", "language_name": "Uzbek"},
+                    {"id": 21, "name": "English Translation", "language_name": "English"},
+                    {"id": 22, "name": "Another Uzbek Translation", "language_name": "Uzbek"},
+                ]
             },
         )
 
@@ -38,7 +42,24 @@ class TestQuranGenerator(unittest.TestCase):
         self.assertEqual(options["reciters"], [{"id": 7, "name": "Mishari", "style": "Murattal"}])
         self.assertEqual(
             options["translations"],
-            [{"id": 20, "name": "Default Translator", "language": "Uzbek"}],
+            [
+                {"id": 20, "name": "Default Translator", "language": "Uzbek"},
+                {
+                    "id": 22,
+                    "name": "Another Uzbek Translation",
+                    "language": "Uzbek",
+                },
+                {
+                    "id": 868,
+                    "name": "Uzbek Translation - Rowwad Translation Center",
+                    "language": "Uzbek",
+                },
+                {
+                    "id": 21,
+                    "name": "English Translation",
+                    "language": "English",
+                },
+            ],
         )
         self.assertEqual(options["output_root"], r"C:\Quran")
         self.assertEqual(options["default_translation"], "Default Translator")
@@ -92,6 +113,30 @@ class TestQuranGenerator(unittest.TestCase):
         self.assertIn("20", command)
         self.assertIn("--no-clean", command)
         self.assertIn("--no-numbers", command)
+
+    def test_rowwad_translation_uses_compatibility_runner(self):
+        process = SimpleNamespace(
+            stdout=io.StringIO("Processing Surah 2\nTotal ayahs: 7\n"),
+            wait=lambda: 0,
+        )
+        with patch("core.quran_generator.subprocess.Popen", return_value=process) as popen:
+            started = self.generator.start(
+                surah=2,
+                all_surahs=False,
+                reciter_id=7,
+                translation_id=868,
+                download_audio=False,
+                clean_translation=True,
+                add_numbers=True,
+            )
+            status = self._wait_for_terminal_status(started["job_id"])
+
+        command = popen.call_args.args[0]
+        self.assertIn("quran_generator_runner.py", command[2])
+        self.assertIn(str(self.script_path), command)
+        self.assertIn("--translation", command)
+        self.assertIn("868", command)
+        self.assertEqual(status["status"], "completed")
 
     def test_all_surahs_reports_partial_failures(self):
         process = SimpleNamespace(
