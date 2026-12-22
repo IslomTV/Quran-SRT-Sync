@@ -51,6 +51,48 @@ class TestRowwadTranslationFetcher(unittest.TestCase):
         self.assertEqual(result, ["1. First ayah", "2. Second ayah", "3. Third ayah"])
         self.assertEqual(session.get.call_count, 3)
 
+    def test_fetches_translation_from_current_quran_com_verse_response(self):
+        def get(url, timeout):
+            if "/_next/data/" not in url:
+                return SimpleNamespace(
+                    text='<script>{"buildId":"test-build"}</script>',
+                    raise_for_status=Mock(),
+                )
+            verse_number = int(url.split("/")[-3])
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "pageProps": {
+                        "chaptersData": {"3": {"versesCount": 2}},
+                        "versesResponse": {
+                            "verses": [
+                                {
+                                    "verseKey": f"3:{verse_number}",
+                                    "translations": {
+                                        "resourceId": 868,
+                                        "text": f"Ayah {verse_number}",
+                                    },
+                                }
+                            ]
+                        },
+                    }
+                },
+                raise_for_status=Mock(),
+            )
+
+        generator = SimpleNamespace(
+            requests=SimpleNamespace(Session=Mock()),
+            clean_translation_text=lambda text: text,
+            strip_html=lambda text: text,
+        )
+        session = SimpleNamespace(get=Mock(side_effect=get))
+        fetcher = RowwadTranslationFetcher(generator)
+
+        result = fetcher.fetch(3, 868, session=session)
+
+        self.assertEqual(result, ["1. Ayah 1", "2. Ayah 2"])
+        self.assertEqual(session.get.call_count, 3)
+
     def test_fails_when_quran_com_omits_a_required_ayah(self):
         generator = SimpleNamespace(
             requests=SimpleNamespace(Session=Mock()),

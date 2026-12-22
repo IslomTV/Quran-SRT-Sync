@@ -49,13 +49,25 @@ class RowwadTranslationFetcher:
                         f"Quran.com did not provide the verse count for surah {surah}."
                     )
 
-            context = (
-                page_props.get("initialReadContext", {})
-                .get("response", {})
-                .get("verses", [])
-            )
+            verse_response = page_props.get("versesResponse")
+            if isinstance(verse_response, dict):
+                context = verse_response.get("verses", [])
+            else:
+                read_context = page_props.get("initialReadContext")
+                response = (
+                    read_context.get("response")
+                    if isinstance(read_context, dict)
+                    else None
+                )
+                context = response.get("verses", []) if isinstance(response, dict) else []
+            if not isinstance(context, list):
+                context = []
             for verse in context:
+                if not isinstance(verse, dict):
+                    continue
                 verse_key = verse.get("verseKey", "")
+                if not isinstance(verse_key, str):
+                    continue
                 try:
                     chapter_number, ayah_number = map(int, verse_key.split(":"))
                 except (TypeError, ValueError):
@@ -63,10 +75,16 @@ class RowwadTranslationFetcher:
                 if chapter_number != surah or not 1 <= ayah_number <= verse_count:
                     continue
 
+                translations = verse.get("translations", [])
+                if isinstance(translations, dict):
+                    translations = [translations]
+                elif not isinstance(translations, list):
+                    translations = []
                 translation = next(
                     (
                         item
-                        for item in verse.get("translations", [])
+                        for item in translations
+                        if isinstance(item, dict)
                         if str(item.get("resourceId")) == str(ROWWAD_TRANSLATION_ID)
                     ),
                     None,
